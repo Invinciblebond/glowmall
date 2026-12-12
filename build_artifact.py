@@ -81,6 +81,9 @@ def main():
     html = html.replace("background-color:powderblue;", "background-color:#fde4ec;")
     html = html.replace("color: rgb(120, 120, 120);", "color: #c2185b;")
     html = html.replace('<title>Glow Mall</title>', '<title>Glow Mall</title>\n    <meta name="claude:search" content="Glow Mall is a cozy, girl-themed mall tycoon game written in Python. You open cute shops like a boba bar, nail studio and cat cafe, set prices, hire staff, manage loans and savings, work out at a pilates studio and grow malls across five cities. Pastel pixel-free storefronts, dress-up avatar, day and night cycle. Like a shop simulator or tycoon game.">', 1)
+    sys.path.insert(0, os.path.join(ROOT, 'tools'))
+    from loader_patch import patch  # loading screen with a real progress bar
+    html = patch(html)
     open(os.path.join(OUT, 'index.html'), 'w', encoding='utf-8').write(html)
     shutil.copy(os.path.join(web, 'favicon.png'), OUT)
     total = 0

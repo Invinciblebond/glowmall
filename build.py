@@ -35,6 +35,11 @@ def main():
     subprocess.run([sys.executable, '-m', 'pygbag', '--build', '--no_opt', '--title', 'Glow Mall', '--ume_block', '1', STAGE], check=True)
     shutil.rmtree(OUT, ignore_errors=True)
     shutil.copytree(os.path.join(STAGE, 'build', 'web'), OUT)
+    sys.path.insert(0, os.path.join(ROOT, 'tools'))
+    from loader_patch import patch  # pink loading screen with a real progress bar
+    idx = os.path.join(OUT, 'index.html')
+    html = patch(open(idx, encoding='utf-8').read())
+    open(idx, 'w', encoding='utf-8').write(html)
     if '--pages' in sys.argv:
         docs = os.path.join(ROOT, 'docs')
         shutil.rmtree(docs, ignore_errors=True)
