@@ -1,0 +1,10 @@
+pygame-ce>=2.5
+pygbag>=0.9.3
+fastapi>=0.110
+uvicorn>=0.27
+# only needed to regenerate art/music (tools/):
+numpy
+scipy
+pillow
+# tests:
+pytest
