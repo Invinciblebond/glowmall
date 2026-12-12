@@ -33,7 +33,6 @@ def _panel_body(app, r, rad):
     title, sub, icon = TITLES(app)
     hy = r.y + s(18 if app.sheet_mode else 14)
     band = pygame.Rect(r.x, r.y, r.w, hy - r.y + s(48))
-    app.screen.blit(ui._grad_rect(band.w, band.h, 0, (255, 236, 245), (255, 255, 255), gloss=False), band)
     pygame.draw.line(app.screen, C['line'], (r.x + s(16), band.bottom), (r.right - s(16), band.bottom), max(1, s(1)))
     ui.icon(icon, r.x + s(34), hy + s(20), 34)
     ui.text(title, r.x + s(60), hy + s(12), 18, C['text'], 'bold', 'midleft', maxw=r.w - s(130))
@@ -946,10 +945,10 @@ def tutorial_hint(app):
     if app.panel and app.sheet_mode: r.midbottom = (v.centerx, app.panel_rect.top - s(14))
     ui.region(r)
     ui.shadow(r, 22, 12, 60)
-    app.screen.blit(ui._grad_rect(r.w, r.h, s(22), (150, 120, 245), (120, 88, 228)), r)
-    ui.text(f"Tutorial {t}/4", r.x + s(18), r.y + s(20), 10.5, (225, 214, 255), 'bold', 'midleft')
+    ui.rect(r, C['pink'], 22)
+    ui.text(f"Tutorial {t}/4", r.x + s(18), r.y + s(20), 10.5, (255, 228, 240), 'bold', 'midleft')
     for k in range(4):
-        pygame.draw.circle(app.screen, C['white'] if k < t else (170, 150, 240), (r.x + s(108) + k * s(14), r.y + s(20)), s(4))
+        pygame.draw.circle(app.screen, C['white'] if k < t else (255, 180, 210), (r.x + s(108) + k * s(14), r.y + s(20)), s(4))
     ui.wrap(TUT[t], r.x + s(18), r.y + s(36), r.w - s(130), 13, C['white'], 'bold', 1.25)
     if ui.button((r.right - s(98), r.y + s(14), s(82), s(30)), 'Next' if t >= 2 else 'Skip all', 'white', size=11, radius=12):
         S['tutorial'] = (t + 1) if t >= 2 else 6

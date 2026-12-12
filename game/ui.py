@@ -171,14 +171,13 @@ class UI:
         r = pygame.Rect(r)
         if shadow: self.shadow(r, radius)
         self.rect(r, color or C['panel'], radius)
-        self.rect(r, border or C['line'], radius, max(1, self.s(1.2)))
+        if border: self.rect(r, border, radius, max(1, self.s(1.5)))
         return r
 
     def tile(self, r, color=None, radius=18, accent=None):
-        """list card: soft gradient, hairline border, small drop shadow"""
-        r = pygame.Rect(r); col = color or (253, 244, 249)
-        pygame.draw.rect(self.screen, (240, 214, 230), r.move(0, self.s(2)), border_radius=self.s(radius))
-        self.screen.blit(self._grad_rect(r.w, r.h, self.s(radius), mixc(col, (255, 255, 255), 0.6), col, C['line'], gloss=False), r)
+        """list card (flat pink style)"""
+        r = pygame.Rect(r)
+        self.rect(r, color or C['panel2'], radius)
         return r
 
     def text(self, txt, x, y, size=15, color=None, weight='regular', anchor='topleft', maxw=None):
@@ -209,24 +208,6 @@ class UI:
         s = self.A.icon(name, self.s(size))
         r = s.get_rect(**{anchor: (int(x), int(y))}); self.screen.blit(s, r); return r
 
-    # ------------------------------------------------------------ styled surfaces
-    def _grad_rect(self, w, h, radius, top, bot, border=None, gloss=True):
-        k = ('g', w, h, radius, top, bot, border, gloss)
-        s = self._shadow.get(k)
-        if s is None:
-            g = pygame.Surface((1, 2)); g.set_at((0, 0), top); g.set_at((0, 1), bot)
-            s = pygame.transform.smoothscale(g, (max(1, w), max(1, h))).convert_alpha()
-            if gloss and h > 8:
-                hl = pygame.Surface((w, max(1, h // 2)), pygame.SRCALPHA); hl.fill((255, 255, 255, 34)); s.blit(hl, (0, 0))
-                pygame.draw.line(s, mixc(top, (255, 255, 255), 0.55), (radius, 1), (w - radius, 1), max(1, h // 22))
-            m = pygame.Surface((w, h), pygame.SRCALPHA)
-            pygame.draw.rect(m, (255, 255, 255, 255), m.get_rect(), border_radius=radius)
-            s.blit(m, (0, 0), special_flags=pygame.BLEND_RGBA_MULT)
-            if border: pygame.draw.rect(s, border, s.get_rect(), max(1, self.s(1.5)), border_radius=radius)
-            if len(self._shadow) > 400: self._shadow.clear()
-            self._shadow[k] = s
-        return s
-
     # ------------------------------------------------------------ widgets
     def button(self, r, label='', kind='primary', icon=None, enabled=True, size=15, radius=14, sub=None):
         r = pygame.Rect(r); self.region(r)
@@ -234,17 +215,13 @@ class UI:
         if not enabled: bg, fg = mixc(bg, (235, 228, 235), 0.65), mixc(fg, (180, 170, 180), 0.5)
         held = enabled and self.holding(r)
         hov = enabled and self.hovered(r)
-        base = pr if held else (mixc(bg, (255, 255, 255), 0.1) if hov else bg)
+        col = pr if held else (mixc(bg, (255, 255, 255), 0.12) if hov else bg)
         dy = self.s(2) if held else 0
-        rad = min(self.s(radius), r.h // 2)
-        flat = kind in ('ghost', 'white')
-        if enabled and not held:
-            sh = pygame.Rect(r.x + self.s(1), r.y + self.s(4), r.w - self.s(2), r.h)
-            pygame.draw.rect(self.screen, mixc(pr, (255, 255, 255), 0.55) if flat else mixc(pr, (60, 20, 50), 0.15), sh, border_radius=rad)
+        if kind not in ('ghost', 'white') and enabled and not held:
+            pygame.draw.rect(self.screen, mixc(pr, (0, 0, 0), 0.08), r.move(0, self.s(3)), border_radius=self.s(radius))
         rr = r.move(0, dy)
-        top = mixc(base, (255, 255, 255), 0.85 if flat else 0.22); bot = mixc(base, (255, 255, 255), 0.35) if flat else mixc(base, (80, 20, 60), 0.1)
-        if not enabled: top = bot = base
-        self.screen.blit(self._grad_rect(rr.w, rr.h, rad, top, bot, C['line'] if flat else None, gloss=enabled and not flat), rr)
+        self.rect(rr, col, radius)
+        if kind in ('ghost', 'white'): self.rect(rr, C['line'], radius, max(1, self.s(1.5)))
         cx = rr.centerx; cy = rr.centery - (self.s(7) if sub else 0)
         if icon and label:
             tw = self.T.width(label, self.fs(size), 'bold'); isz = size * 1.35
@@ -269,13 +246,10 @@ class UI:
 
     def progress(self, r, frac, color=None, bg=None, radius=8):
         r = pygame.Rect(r); frac = max(0.0, min(1.0, frac))
-        rad = min(self.s(radius), r.h // 2)
-        pygame.draw.rect(self.screen, bg or (246, 232, 241), r, border_radius=rad)
-        pygame.draw.rect(self.screen, (236, 214, 228), r, 1, border_radius=rad)
+        self.rect(r, bg or C['panel2'], radius)
         if frac > 0:
-            col = color or C['pink']
-            fw = max(r.h, int(r.w * frac))
-            self.screen.blit(self._grad_rect(fw, r.h, rad, mixc(col, (255, 255, 255), 0.3), mixc(col, (60, 20, 50), 0.08)), r.topleft)
+            fr = pygame.Rect(r.x, r.y, max(r.h, int(r.w * frac)), r.h)
+            self.rect(fr, color or C['pink'], radius)
 
     def stars(self, x, y, rating, size=14, anchor='left'):
         n = 5; w = self.s(size) * n
@@ -301,11 +275,9 @@ class UI:
 
     def toggle(self, r, on):
         r = pygame.Rect(r); self.region(r)
-        col = C['mint'] if on else (226, 212, 222)
-        self.screen.blit(self._grad_rect(r.w, r.h, r.h // 2, mixc(col, (0, 0, 0), 0.06), mixc(col, (255, 255, 255), 0.2), gloss=False), r)
+        self.rect(r, C['mint'] if on else (225, 210, 222), r.h // 2 / max(0.01, self.scale))
         kn = pygame.Rect(0, 0, r.h - self.s(6), r.h - self.s(6))
         kn.center = (r.right - r.h // 2 if on else r.left + r.h // 2, r.centery)
-        pygame.draw.ellipse(self.screen, (190, 150, 175), kn.move(0, self.s(1.5)))
         pygame.draw.ellipse(self.screen, C['white'], kn)
         return (not on) if self.clicked(r) else on
 
@@ -328,23 +300,21 @@ class UI:
 
     def stepper(self, r, label_value, minus_ok=True, plus_ok=True, size=14):
         r = pygame.Rect(r); b = r.h
-        self.rect(r, C['white'], b / 2 / self.scale); self.rect(r, C['line'], b / 2 / self.scale, max(1, self.s(1.5)))
+        self.rect(r, C['panel2'], b / 2 / self.scale)
         m = self.button((r.x, r.y, b, b), '-', 'primary', enabled=minus_ok, radius=b / 2 / self.scale, size=size * 1.3)
         p = self.button((r.right - b, r.y, b, b), '+', 'primary', enabled=plus_ok, radius=b / 2 / self.scale, size=size * 1.3)
         self.text(label_value, r.centerx, r.centery, size, C['text'], 'bold', 'center', maxw=r.w - 2 * b - self.s(6))
         return (-1 if m else 0) + (1 if p else 0)
 
     def tabs(self, r, items, active, size=13):
-        r = pygame.Rect(r); self.rect(r, (250, 236, 245), r.h / 2 / self.scale); self.rect(r, C['line'], r.h / 2 / self.scale, max(1, self.s(1)))
+        r = pygame.Rect(r); self.rect(r, C['panel2'], r.h / 2 / self.scale)
         n = len(items); w = r.w / n; out = active
         for i, it in enumerate(items):
             tr = pygame.Rect(int(r.x + i * w) + self.s(3), r.y + self.s(3), int(w) - self.s(6), r.h - self.s(6))
             self.region(tr)
             if i == active:
-                pygame.draw.rect(self.screen, (236, 150, 190), tr.move(0, self.s(2)), border_radius=tr.h // 2)
-                self.screen.blit(self._grad_rect(tr.w, tr.h, tr.h // 2, (255, 140, 186), (238, 84, 146)), tr)
-            elif self.hovered(tr): self.rect(tr, (250, 228, 240), tr.h / 2 / self.scale)
-            self.text(it, tr.centerx, tr.centery, size, C['white'] if i == active else C['muted'], 'bold' if i == active else 'medium', 'center', maxw=tr.w - self.s(4))
+                self.shadow(tr, 14, 4, 30); self.rect(tr, C['white'], tr.h / 2 / self.scale)
+            self.text(it, tr.centerx, tr.centery, size, C['pink_d'] if i == active else C['muted'], 'bold' if i == active else 'medium', 'center', maxw=tr.w - self.s(4))
             if self.clicked(tr): out = i
         return out
 

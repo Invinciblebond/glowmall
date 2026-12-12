@@ -335,16 +335,11 @@ class App:
         row1 = pygame.Rect(r.x, r.y, r.w, s(62) if not self.compact else s(48))
         # cash + sparkles
         x = pad
-        cw = s(140) if not self.compact else s(132)
-        pill = pygame.Rect(x - s(4), row1.centery - s(21), cw, s(42))
-        self.screen.blit(ui._grad_rect(pill.w, pill.h, pill.h // 2, (255, 248, 230), (255, 236, 200), (246, 210, 150), gloss=False), pill)
-        sp_pill = pygame.Rect(x + cw + s(4), row1.centery - s(17), s(62), s(34))
-        self.screen.blit(ui._grad_rect(sp_pill.w, sp_pill.h, sp_pill.h // 2, (255, 240, 248), (255, 222, 238), C['line'], gloss=False), sp_pill)
         ui.icon('coin', x + s(14), row1.centery, 26)
         ui.text(money(S['cash']), x + s(32), row1.centery - s(8), 19 if not self.compact else 17, C['text'], 'bold', 'midleft')
         nw = G.net_worth(S)
         ui.text(f"Net worth {money(nw)}", x + s(32), row1.centery + s(11), 10.5, C['muted'], 'medium', 'midleft')
-        x += cw + s(10)
+        x += s(150) if not self.compact else s(140)
         ui.icon('sparkle', x + s(10), row1.centery, 22)
         ui.text(str(S['sparkles']), x + s(26), row1.centery, 16, C['pink_d'], 'bold', 'midleft')
         x += s(70)
@@ -432,8 +427,7 @@ class App:
         ui.region(br)
         if not hasattr(self, 'nav_rects'): self.nav_rects = {}
         self.nav_rects[key] = pygame.Rect(br)
-        if key not in [n[0] for n in NAV] and key != 'more': pass
-        if active: self.screen.blit(ui._grad_rect(br.w, br.h, s(16), (255, 226, 239), (255, 200, 225), gloss=False), br)
+        if active: ui.rect(br, C['pink2'], 16)
         elif ui.hovered(br): ui.rect(br, C['panel2'], 16)
         ui.icon(icon, br.centerx, br.centery - s(9), 26)
         ui.text(label, br.centerx, br.centery + s(15), 10.5, C['pink_d'] if active else C['muted'], 'bold' if active else 'medium', 'center')
