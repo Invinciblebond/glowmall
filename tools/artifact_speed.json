@@ -1,0 +1,65 @@
+{
+ "wasm": {
+  "key": "wasm",
+  "tries": [
+   {
+    "url": "/_blob/35f438a380f9266db844a4d23c7f4808",
+    "off": 31,
+    "len": 4542649,
+    "gz": true,
+    "size": 4542749
+   },
+   {
+    "url": "cdn/0.9.3/cpython312/main.wasm",
+    "size": 13447111
+   }
+  ]
+ },
+ "stdlib": {
+  "key": "/_blob/78a3bd49ee767bcf621285f80ee36fc9",
+  "slice": [
+   39,
+   6668648
+  ],
+  "tries": [
+   {
+    "url": "/_blob/ed11ea6591f71a390610263240867e32",
+    "off": 31,
+    "len": 4514482,
+    "gz": true,
+    "size": 4514582
+   },
+   {
+    "url": "/_blob/78a3bd49ee767bcf621285f80ee36fc9",
+    "size": 6668725
+   }
+  ]
+ },
+ "game": {
+  "key": "/_blob/e7f46d454f02f1c1fd346c8b9e0d0ea1",
+  "tries": [
+   {
+    "url": "/_blob/e7f46d454f02f1c1fd346c8b9e0d0ea1",
+    "size": 2494873
+   },
+   {
+    "url": "game/glowmall-data.js",
+    "b64": true,
+    "size": 3326500
+   }
+  ],
+  "sources": [
+   "/_blob/e7f46d454f02f1c1fd346c8b9e0d0ea1",
+   "/_blob/435fefd85958cfe557d88c98fcf51c97"
+  ]
+ },
+ "wheel": {
+  "key": "/_blob/825d29a01ab15d10ed2cfbad12f0d999",
+  "tries": [
+   {
+    "url": "/_blob/825d29a01ab15d10ed2cfbad12f0d999",
+    "size": 1527290
+   }
+  ]
+ }
+}

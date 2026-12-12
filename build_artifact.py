@@ -32,6 +32,9 @@ def main():
     shutil.copy(os.path.join(ROOT, 'main.py'), STAGE)
     shutil.copytree(os.path.join(ROOT, 'game'), os.path.join(STAGE, 'game'), ignore=shutil.ignore_patterns('__pycache__'))
     shutil.copytree(os.path.join(ROOT, 'assets'), os.path.join(STAGE, 'assets'))
+    sys.path.insert(0, os.path.join(ROOT, 'tools'))
+    from slim_assets import slim  # smaller music/fonts/PNGs in the build only: faster loading
+    slim(os.path.join(STAGE, 'assets'))
     with open(os.path.join(STAGE, 'game', 'target.py'), 'w') as f: f.write("TARGET = 'artifact'\n")
     subprocess.run([sys.executable, '-m', 'pygbag', '--build', '--no_opt', '--title', 'Glow Mall', '--ume_block', '1', STAGE],
                    check=True, stdout=subprocess.DEVNULL)

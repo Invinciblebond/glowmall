@@ -335,7 +335,11 @@ function show_infobox() {
             target += (cap - target) * 0.004;                 // slow ease toward the stage ceiling
             var big = 0, tot = 0;
             for (var k in dl) { big += dl[k][0]; tot += dl[k][1]; }
-            if (tot > 0 && cap <= 45) target = Math.max(target, 5 + 40 * Math.min(1, big / tot));
+            if (tot > 0) {                                    // real bytes: up to 45%, or 62% when the game files are prefetched too
+                var span = window.GM_PREFETCH_LIST ? 59 : 40;
+                var byBytes = 3 + span * Math.min(1, big / tot);
+                target = Math.max(target, byBytes); cap = Math.max(cap, byBytes);
+            }
             shown += (Math.min(target, cap) - shown) * 0.12;
             var f = el('gm-fill'), p = el('gm-pct'), l = el('gm-label');
             if (f) f.style.width = shown.toFixed(1) + '%';
@@ -349,6 +353,7 @@ function show_infobox() {
                 if (text) label = text;
                 var b = el('infobox'); if (b) b.classList.remove('gm-ready');
             },
+            track: function (id, loaded, total) { dl[id] = [loaded, Math.max(total, loaded)]; },
             ready: function (text) {
                 this.set(80, text || 'Tap anywhere to start', 80);
                 var b = el('infobox'); if (b) b.classList.add('gm-ready');
