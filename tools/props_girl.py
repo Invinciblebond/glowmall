@@ -158,19 +158,37 @@ def chandelier(c):
         c.poly([(x, 15 + (k % 2) * 3), (x + 1, 17 + (k % 2) * 3), (x, 19 + (k % 2) * 3), (x - 1, 17 + (k % 2) * 3)], '#e1f5fe', kind='glow')
     for x in (8, 16, 24): c.circ(x, 5.5, 1.4, '#fff3b0', kind='glow')
 
-def escalator(c):  # 64x112
-    c.poly([(2, 112), (14, 112), (62, 6), (62, 22), (20, 112)], '#e0e0e0')
-    for k in range(20):
-        t = k / 19; x = 10 + t * 46; y = 108 - t * 96
-        c.rect(x, y - 1.2, x + 5, y + 0.4, '#9e9e9e', kind='detail')
-    c.line([(2, 100), (58, 2)], 1.6, '#f48fb1')
-    c.poly([(2, 101), (58, 3), (60, 8), (4, 106)], '#e1f5fe', a=0.55, kind='glass')
-    c.line([(16, 112), (64, 18)], 1.6, '#f48fb1')
+def escalator(c):  # 64x152: side view, bottom landing on the ground walkway, top landing at the upper deck
+    BX, BY, TX, TY = 8, 142, 54, 22          # step surface: bottom start -> top end
+    n = 14; dx = (TX - BX) / n; dy = (BY - TY) / n
+    # truss (body under the steps) with flat landings at both ends
+    c.poly([(0, BY), (BX, BY), (TX, TY), (64, TY), (64, TY + 13), (TX + 5, TY + 13), (BX + 5, BY + 10), (0, BY + 10)], '#f3e5f5')
+    c.line([(0, BY + 10), (BX + 5, BY + 10), (TX + 5, TY + 13), (64, TY + 13)], 1.0, '#ce93d8', kind='detail')
+    c.line([(0, BY + 5), (BX + 2.5, BY + 5), (TX + 2.5, TY + 6.5), (64, TY + 6.5)], 1.3, '#f48fb1', kind='detail')
+    # steps: a staircase profile sitting on the incline, grey treads with yellow safety edges
+    prof = [(BX, BY)]
+    for k in range(n):
+        x0 = BX + k * dx; y0 = BY - k * dy
+        prof += [(x0, y0 - dy), (x0 + dx, y0 - dy)]
+    c.poly(prof + [(TX, TY)], '#cfd8dc', kind='detail')
+    for k in range(n):
+        x0 = BX + k * dx; y0 = BY - (k + 1) * dy
+        c.line([(x0, y0), (x0 + dx, y0)], 0.7, '#ffd54f', cap=False, kind='detail')
+        c.line([(x0, y0), (x0, y0 + dy)], 0.4, '#90a4ae', cap=False, kind='detail')
+    c.rect(0, BY - 1, BX + 1, BY + 1, '#b0bec5', kind='detail')
+    c.rect(TX - 1, TY - 1, 64, TY + 1, '#b0bec5', kind='detail')
+    # glass balustrade above the steps and the pink handrail along its top
+    H = 15
+    c.poly([(0, BY), (BX, BY), (TX, TY), (64, TY), (64, TY - H), (TX, TY - H), (BX, BY - H), (0, BY - H)], '#e1f5fe', a=0.45, kind='glass')
+    c.line([(BX + 3, BY - 3), (TX - 2, TY + 6)], 0.5, '#ffffff', kind='detail')
+    c.line([(0, BY - H), (BX, BY - H), (TX, TY - H), (64, TY - H)], 2.4, '#f06292')
+    c.line([(0, BY - H + 1.3), (BX, BY - H + 1.3), (TX, TY - H + 1.3), (64, TY - H + 1.3)], 0.5, '#ad1457', cap=False, kind='detail')
+    for x in (2, 62): c.rect(x - 1, TY - H if x > 32 else BY - H, x + 1, TY if x > 32 else BY, '#f8bbd0', kind='detail')
 
 DECOR = {'bench': ((32, 32), bench), 'plant': ((32, 32), plant), 'palm': ((32, 32), palm), 'fountain': ((48, 40), fountain),
          'balloons': ((32, 32), balloons), 'lamp': ((32, 32), lamp), 'arch': ((48, 48), arch), 'neon_heart': ((32, 30), neon_heart),
          'teddy': ((32, 32), teddy), 'cafe_table': ((32, 32), cafe_table), 'bow_statue': ((32, 32), bow_statue),
-         'chandelier': ((32, 22), chandelier), 'escalator': ((64, 112), escalator)}
+         'chandelier': ((32, 22), chandelier), 'escalator': ((64, 152), escalator)}
 
 # ------------------------------------------------------------ THEME TILES
 THEMES = {

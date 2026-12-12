@@ -53,19 +53,28 @@ class App:
 
     # ------------------------------------------------------------ device + layout
     def logical_size(self, dev):
+        """Render size. Layout is designed around a 720 px short side (self.k); the frame is then drawn at the
+        screen's real pixel density (self.r, up to a pixel budget) so text and art stay sharp instead of being
+        stretched by the browser."""
         w, h = dev['css_w'], dev['css_h']
         k = 720.0 / max(1, min(w, h))
         if dev['kind'] == 'desktop' and min(w, h) > 720: k = max(k, 720.0 / min(w, h))
-        k *= getattr(self, 'res_scale', 1.0)
         lw, lh = w * k, h * k
         cap = 1760
         if max(lw, lh) > cap: f = cap / max(lw, lh); lw *= f; lh *= f; k *= f
-        self.k = k
-        return int(lw), int(lh)
+        # real pixels: CSS size x devicePixelRatio, capped by a pixel budget for smooth frame rates
+        dpr = max(1.0, float(dev.get('dpr', 1.0) or 1.0))
+        budget = 2.6e6 if dev['kind'] == 'desktop' else 2.2e6
+        r = min((w * dpr) / max(1, lw), (budget / max(1, lw * lh)) ** 0.5)
+        r = max(1.0, r) * getattr(self, 'res_scale', 1.0)
+        self.r = r; self.k = k * r
+        return int(lw * r), int(lh * r)
 
     def layout(self):
         W, H = self.screen.get_size(); d = self.dev
         factor = {'desktop': 1.0, 'tablet': 1.12, 'phone': 1.12}[d['kind']]
+        if d['kind'] == 'desktop':   # laptops and monitors: grow the UI with the window (1.0 at 1280x720, up to 1.25)
+            factor = max(1.0, min(1.25, min(d['css_w'] / 1280, d['css_h'] / 720)))
         self.ui.scale = self.k * factor
         s = self.ui.s
         self.portrait = H > W * 1.05
@@ -196,8 +205,8 @@ class App:
         if low != self.low_q:
             self.low_q = low
             self.world.max_agents = 22 if low else 40; self.world.anim_fx = not low
-            if low and self.res_scale > 0.8 and q == 'auto':   # slow device: render fewer pixels, browser scales up
-                self.res_scale = 0.8; self.apply_size(); self.frame_times.clear()
+            if low and self.res_scale > 0.7 and q == 'auto':   # slow device: render fewer pixels, browser scales up
+                self.res_scale = 0.75 if self.r > 1.2 else 0.85; self.apply_size(); self.frame_times.clear()
 
     def handle_keys(self):
         for k in self.ui.keys:

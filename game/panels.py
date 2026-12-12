@@ -6,6 +6,8 @@ from . import platform_io as IO
 from .ui import C, money, mixc, PANEL, MODAL
 from .world import lot_x
 from .target import TARGET
+from .assets import UNIT_PX
+AR = UNIT_PX / 3  # art detail vs the original 3 px-per-unit sizes used in this file
 
 
 # ================================================================== frame
@@ -156,7 +158,7 @@ def build_menu(app, x, y, w):
         T = D.STORE_TYPES[k]; cost = G.build_cost(S, ck, k)
         r = pygame.Rect(x, y, w, s(122)); ui.region(r)
         ui.rect(r, C['panel2'], 18)
-        thumb = app.assets.scaled('store', k, s(96) / 288)
+        thumb = app.assets.scaled('store', k, s(96) / 288 / AR)
         app.screen.blit(thumb, (r.x + s(8), r.y + s(10)))
         tx = r.x + s(112)
         ui.text(T['name'], tx, r.y + s(10), 14.5, C['text'], 'bold', maxw=r.right - tx - s(8))
@@ -222,7 +224,7 @@ def store_view(app, x, y, w, st):
             ui.text(f'"{txt}"', rr.x + s(10), rr.y + s(26), 11.5, C['text'], 'medium', maxw=rr.w - s(20))
             y += s(54)
     elif tab == 1:
-        ui.wrap('Set each price and keep shelves full. Auto-restock refills when stock runs low.', x, y, w, 11.5, C['muted'])
+        ui.wrap('Set each price and keep shelves full. Auto-restock refills when stock runs low.', x, y, w - s(14), 11.5, C['muted'])
         y += s(44)
         for pi, p in enumerate(st['prods']):
             r = ui.tile((x, y, w, s(178)))
@@ -329,7 +331,7 @@ def draw_face(app, cx, cy, look, scale=1.0):
     from .assets import random_outfit
     import random
     O = random_outfit(random.Random(look), D.PALETTE)
-    img = app.assets.char_frame(O, 'idle0', 0.62 * scale * app.ui.scale / 1.0)
+    img = app.assets.char_frame(O, 'idle0', 0.62 * scale * app.ui.scale / AR)
     head = img.subsurface((0, 0, img.get_width(), int(img.get_height() * 0.42)))
     pygame.draw.circle(app.screen, (255, 255, 255), (int(cx), int(cy)), app.ui.s(24 * scale))
     app.screen.blit(head, head.get_rect(center=(int(cx), int(cy) + app.ui.s(3))))
@@ -546,7 +548,7 @@ def p_studio(app, x, y, w):
     y += s(52)
     for key, (name, frame, fee, gain) in D.WORKOUTS.items():
         r = pygame.Rect(x, y, w, s(110)); ui.rect(r, C['lav2'], 20)
-        img = app.assets.char_frame(S['outfit'], f'{frame}2', 0.62 * ui.scale)
+        img = app.assets.char_frame(S['outfit'], f'{frame}2', 0.62 * ui.scale / AR)
         app.screen.blit(img, img.get_rect(midbottom=(r.x + s(46), r.bottom - s(4))))
         ui.text(name, r.x + s(96), r.y + s(12), 15, C['text'], 'bold')
         ui.text(f"+{gain['energy']} energy · +{gain['confidence']} confidence · 1 hour", r.x + s(96), r.y + s(36), 11, C['muted'], 'medium', maxw=w - s(106))
@@ -567,7 +569,7 @@ def workout_overlay(app):
         app.world.sparkle(scr, W * (0.1 + 0.8 * ((i * 0.37 + t * 0.05) % 1)), H * (0.15 + 0.6 * ((i * 0.61) % 1)) + math.sin(a) * s(10), s(6))
     seq = [0, 1, 2, 1] if frame != 'run' else [0, 1, 2]
     fr = f"{frame}{seq[int(t * (2.2 if frame != 'run' else 7)) % len(seq)]}"
-    sc = min(W * 0.75 / 96, H * 0.55 / 144)
+    sc = min(W * 0.75 / 96, H * 0.55 / 144) / AR
     img = app.assets.char_frame(app.S['outfit'], fr, sc)
     scr.blit(img, img.get_rect(midbottom=(W // 2, int(H * 0.78))))
     ui.text(name, W // 2, int(H * 0.12), 28, C['pink_d'], 'bold', 'center')
@@ -588,10 +590,10 @@ def p_style(app, x, y, w):
     ui = app.ui; s = ui.s; S = app.S; O = S['outfit']
     r = pygame.Rect(x, y, w, s(200)); ui.rect(r, C['pink2'], 22)
     fr = ['idle0', 'walk0', 'walk1', 'walk2', 'walk3', 'idle0', 'wave', 'wave'][int(ui.time * 2.5) % 8] if int(ui.time / 3) % 2 else 'idle0'
-    img = app.assets.char_frame(O, fr, s(176) / 144)
+    img = app.assets.char_frame(O, fr, s(176) / 144 / AR)
     app.screen.blit(img, img.get_rect(midbottom=(r.centerx - (s(40) if S['pet'] else 0), r.bottom - s(6))))
     if S['pet']:
-        pimg = app.assets.pet_frame(S['pet'], 'sit', s(60) / 60)
+        pimg = app.assets.pet_frame(S['pet'], 'sit', s(60) / 60 / AR)
         app.screen.blit(pimg, pimg.get_rect(midbottom=(r.centerx + s(60), r.bottom - s(10))))
     ui.icon('sparkle', r.x + s(22), r.y + s(22), 20); ui.text(str(S['sparkles']), r.x + s(36), r.y + s(22), 14, C['pink_d'], 'bold', 'midleft')
     y += s(212)
@@ -639,7 +641,7 @@ def p_style(app, x, y, w):
     else:
         for key, (pname, cost) in D.PETS.items():
             r = pygame.Rect(x, y, w, s(84)); ui.rect(r, C['panel2'], 18)
-            pimg = app.assets.pet_frame(key, 'sit', s(56) / 60)
+            pimg = app.assets.pet_frame(key, 'sit', s(56) / 60 / AR)
             app.screen.blit(pimg, pimg.get_rect(center=(r.x + s(44), r.centery)))
             ui.text(pname, r.x + s(86), r.y + s(14), 14, C['text'], 'bold')
             have = key in S['pets_owned']
@@ -670,7 +672,7 @@ def p_decor(app, x, y, w):
         act = Cc['theme'] == key
         ui.rect(r, C['pink2'] if act else C['panel2'], 18)
         th = app.assets.themes[key]
-        sw = app.assets.scaled('misc', 'wall/' + key, s(34) / 96); fl = app.assets.scaled('misc', 'floor/' + key, s(34) / 48)
+        sw = app.assets.scaled('misc', 'wall/' + key, s(34) / 96 / AR); fl = app.assets.scaled('misc', 'floor/' + key, s(34) / 48 / AR)
         app.screen.blit(sw, (r.x + s(10), r.y + s(10))); app.screen.blit(fl, (r.x + s(46), r.y + s(10)))
         ui.text(T['name'], r.x + s(10), r.y + s(52), 12.5, C['text'], 'bold', maxw=r.w - s(16))
         if key == cd['theme']: ui.chip(r.right - s(8), r.y + s(26), 'City fave', C['lav'], size=8.5, anchor='midright')
@@ -698,7 +700,7 @@ def p_decor(app, x, y, w):
             for i, (k, (name, cost, att, aff)) in enumerate(items):
                 br = pygame.Rect(int(x + (i % cols) * (cw2 + gap)), y + (i // cols) * s(118), int(cw2), s(110)); ui.region(br)
                 ui.rect(br, C['white'], 14); ui.rect(br, C['line'], 14, 2)
-                spr = app.assets.scaled('misc', 'decor/' + k, s(52) / 96)
+                spr = app.assets.scaled('misc', 'decor/' + k, s(52) / 96 / AR)
                 app.screen.blit(spr, spr.get_rect(midtop=(br.centerx, br.y + s(6))))
                 ui.text(name, br.centerx, br.y + s(66), 10, C['text'], 'bold', 'center', maxw=br.w - s(6))
                 c2 = cost * cd['rent']
@@ -866,13 +868,15 @@ def draw_modal(app):
         if ui.button((r.right - s(24) - bw, r.bottom - s(66), bw, s(46)), M['yes'], 'primary', size=13):
             app.modal = None; M['fn']()
     elif k == 'welcome':
-        r = pygame.Rect(0, 0, mw, min(H - s(30), s(500))); r.center = (W // 2, H // 2); ui.card(r, radius=30)
-        img = app.assets.char_frame(S['outfit'], 'wave', s(150) / 144)
+        intro = "Open cute shops, keep shoppers happy and grow your mall across 5 cities. A quick 4-step tour will show you how."
+        th = ui.wrap(intro, 0, 0, mw - s(52), 12.5, draw=False)
+        r = pygame.Rect(0, 0, mw, min(H - s(30), s(176) + s(32) + th + s(10) + s(22) + s(18) + s(126)))   # fits its content
+        r.center = (W // 2, H // 2); ui.card(r, radius=30)
+        img = app.assets.char_frame(S['outfit'], 'wave', s(150) / 144 / AR)
         scr.blit(img, img.get_rect(midtop=(r.centerx, r.y + s(16))))
         y = r.y + s(176)
         ui.text('Welcome to Glow Mall!', r.centerx, y, 22, C['pink_d'], 'bold', 'center'); y += s(32)
-        y += ui.wrap("Open cute shops, keep shoppers happy and grow your mall across 5 cities. A quick 4-step tour will show you how.",
-                     r.x + s(26), y, r.w - s(52), 12.5, C['text'], 'regular')
+        y += ui.wrap(intro, r.x + s(26), y, r.w - s(52), 12.5, C['text'], 'regular')
         y += s(10)
         ui.text(f"Your mall: {S['mall_name']}", r.centerx, y, 13, C['muted'], 'bold', 'center')
         if ui.button((r.x + s(26), r.bottom - s(126), r.w - s(52), s(46)), 'Name my mall', 'secondary', size=13, icon='sparkle'): app.rename(back=M)
@@ -940,20 +944,34 @@ def tutorial_hint(app):
         tg = pygame.Rect(tg).inflate(s(10), s(10)); pulse = 0.5 + 0.5 * math.sin(ui.time * 5)
         pygame.draw.rect(app.screen, (255, 255, 255), tg.inflate(s(6), s(6)), max(2, s(4)), border_radius=s(16))
         pygame.draw.rect(app.screen, C['pink'], tg.inflate(int(s(2) + pulse * s(8)), int(s(2) + pulse * s(8))), max(2, s(3)), border_radius=s(18))
-    w = min(v.w - s(24), s(470))
-    r = pygame.Rect(0, 0, w, s(92)); r.midbottom = (v.centerx, v.bottom - s(70))
-    if app.panel and app.sheet_mode: r.midbottom = (v.centerx, app.panel_rect.top - s(14))
+    # card: sized to its text, placed where it never covers the highlighted target
+    w = min(v.w - s(24), s(500))
+    bw = s(92); pad = s(18)
+    text_w = w - pad * 2 - bw - s(12)
+    th = ui.wrap(TUT[t], 0, 0, text_w, 14, draw=False)
+    h = max(s(40) + th + s(16), s(96) if t >= 2 else s(80))
+    r = pygame.Rect(0, 0, w, h)
+    top = v.top + (s(66) if not G.is_open(S) else s(20))   # below the 'Mall closed' pill when it shows
+    spots = [(v.centerx, v.bottom - s(24) - h // 2), (v.centerx, top + h // 2)]
+    if app.panel and app.sheet_mode:
+        spots = [(v.centerx, app.panel_rect.top - s(14) - h // 2), (v.centerx, top + h // 2)]
+    r.center = spots[0]
+    if tg and r.inflate(s(16), s(16)).colliderect(tg):
+        r.center = spots[1]
+        if r.inflate(s(16), s(16)).colliderect(tg):   # target spans the view height: go beside it
+            side = v.left + s(16) if tg.centerx > v.centerx else v.right - s(16) - w
+            r.x = max(v.left + s(12), min(side, v.right - s(12) - w)); r.y = v.bottom - s(24) - h
     ui.region(r)
     ui.shadow(r, 22, 12, 60)
     ui.rect(r, C['pink'], 22)
-    ui.text(f"Tutorial {t}/4", r.x + s(18), r.y + s(20), 10.5, (255, 228, 240), 'bold', 'midleft')
+    ui.text(f"Tutorial {t}/4", r.x + pad, r.y + s(20), 11, (255, 228, 240), 'bold', 'midleft')
     for k in range(4):
-        pygame.draw.circle(app.screen, C['white'] if k < t else (255, 180, 210), (r.x + s(108) + k * s(14), r.y + s(20)), s(4))
-    ui.wrap(TUT[t], r.x + s(18), r.y + s(36), r.w - s(130), 13, C['white'], 'bold', 1.25)
-    if ui.button((r.right - s(98), r.y + s(14), s(82), s(30)), 'Next' if t >= 2 else 'Skip all', 'white', size=11, radius=12):
+        pygame.draw.circle(app.screen, C['white'] if k < t else (255, 180, 210), (r.x + pad + s(92) + k * s(15), r.y + s(20)), s(4))
+    ui.wrap(TUT[t], r.x + pad, r.y + s(36), text_w, 14, C['white'], 'bold', 1.25)
+    if ui.button((r.right - pad - bw, r.y + s(14), bw, s(32)), 'Next' if t >= 2 else 'Skip all', 'white', size=12, radius=12):
         S['tutorial'] = (t + 1) if t >= 2 else 6
         if S['tutorial'] > 4: S['tutorial'] = 6
-    if t >= 2 and ui.button((r.right - s(98), r.y + s(50), s(82), s(28)), 'Skip all', 'ghost', size=10, radius=12):
+    if t >= 2 and ui.button((r.right - pad - bw, r.y + s(52), bw, s(30)), 'Skip all', 'ghost', size=11, radius=12):
         S['tutorial'] = 6
 
 

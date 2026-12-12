@@ -1,7 +1,8 @@
 import numpy as np, colorsys, math, random
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
-U = 3  # output pixels per design unit
+import os
+U = int(os.environ.get("GLOW_UNIT", "5"))  # output pixels per design unit (5 = crisp on high-DPI screens)
 
 def hx(h):
     if isinstance(h, tuple): return h

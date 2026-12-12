@@ -7,7 +7,7 @@ from .assets import random_outfit, UNIT_PX, hexrgb, outfit_key
 SKY_H = 30; UF_TOP = 30; STORE_H = 80; UF_WALK = 110; RAIL_Y = 124; FASCIA = 136; GF_TOP = 146; GF_WALK = 226; WORLD_H = 262
 ENTR_X, ESC_X, LOT0, LOT_W = 0, 100, 172, 100
 GF_FEET = (236, 252); UF_FEET = (117, 127)
-ESC_BOT = (ESC_X + 10, 246); ESC_TOP = (ESC_X + 58, 122)
+ESC_BOT = (ESC_X + 9, 246); ESC_TOP = (ESC_X + 56, 122)
 PEOPLE = 0.85
 
 
@@ -68,8 +68,9 @@ class World:
         self.view = pygame.Rect(rect)
         n = self.n_lots()
         fit = self.view.h / WORLD_H
-        z = max(1.2, min(3.0, fit * (1.0 if not self.app.zoomed else 1.35)))
-        if portrait: z = min(3.0, max(z, self.view.w / 260))
+        r = getattr(self.app, 'r', 1.0)   # render pixels per layout pixel (high-DPI)
+        z = max(1.2 * r, min(3.0 * r, fit * (1.0 if not self.app.zoomed else 1.35)))
+        if portrait: z = min(3.0 * r, max(z, self.view.w / 260))
         if abs(z - self.Z) > 0.01:
             self.Z = z; self.bg = None; self._glow.clear(); self._sky_cache.clear(); self.A.clear_scaled()
         wh = WORLD_H * self.Z
@@ -124,9 +125,8 @@ class World:
         ch = self.A.scaled('misc', 'decor/chandelier', sc); bg.blit(ch, (int(32 * Z), int(SKY_H * Z)))
         # entrance + escalator
         bg.blit(self.A.scaled('store', 'entrance', sc), (int(ENTR_X * Z), int(GF_TOP * Z)))
-        esc = self.A.scaled('misc', 'decor/escalator', sc)
-        esc = pygame.transform.smoothscale(esc, (esc.get_width(), int(124 * Z)))
-        bg.blit(esc, (int(ESC_X * Z), int(128 * Z)))
+        esc = self.A.scaled('misc', 'decor/escalator', sc)   # 64x152 units: top landing at the deck, bottom at the walkway
+        bg.blit(esc, (int(ESC_X * Z), int((RAIL_Y - 22) * Z)))
         # lots
         for i, lot in enumerate(C['lots']):
             fl = lot['floor']; x = int(lot_x(i, n) * Z); y = int((UF_TOP if fl == 1 else GF_TOP) * Z)
@@ -151,8 +151,10 @@ class World:
         strip = pygame.Surface((W, rail.get_height()), pygame.SRCALPHA)
         x = int((ESC_X + 56) * Z)
         while x < W: strip.blit(rail, (x, 0)); x += rail.get_width()
-        x = 0
-        while x < int((ESC_X + 4) * Z): strip.blit(rail, (x, 0)); x += rail.get_width()
+        x = 0; left_end = int((ESC_X + 50) * Z)   # railing runs right up to where the escalator rises through the deck
+        strip.set_clip(pygame.Rect(0, 0, left_end, rail.get_height()))
+        while x < left_end: strip.blit(rail, (x, 0)); x += rail.get_width()
+        strip.set_clip(None)
         self.rail = strip.convert_alpha(); self.rail_y = int(RAIL_Y * Z)
         self.decor_sprites = []
         for slot, key in enumerate(C['decor']):
@@ -511,7 +513,7 @@ class World:
         P = self.player; ents.append((P['y'], 'p', P))
         if S['pet']: ents.append((self.pet['y'] + 0.1, 'pet', self.pet))
         ents.sort(key=lambda e: e[0])
-        fh = 144 * sc
+        fh = 48 * UNIT_PX * sc
         for _, kind, e in ents:
             if kind == 'a':
                 riding = e.path and e.path[0][0] == 'ride'
@@ -632,8 +634,11 @@ class World:
             if not st:
                 if lot['floor'] == 0 or C['upper']:
                     b = 0.5 + 0.5 * math.sin(t * 3 + i)
-                    pygame.draw.circle(screen, (255, 105, 160), (int(x + 48 * Z), int(y + 52 * Z)), int((7 + 1.5 * b) * Z))
-                    ic = self.A.icon('plus', int(9 * Z)); screen.blit(ic, ic.get_rect(center=(int(x + 48 * Z), int(y + 52 * Z))))
+                    # above the 'available' placard so its text stays readable
+                    cx, cy = int(x + 48 * Z), int(y + 39 * Z)
+                    pygame.draw.circle(screen, (255, 255, 255), (cx, cy), int((6.6 + 1.2 * b) * Z))
+                    pygame.draw.circle(screen, (255, 105, 160), (cx, cy), int((5.8 + 1.2 * b) * Z))
+                    ic = self.A.icon('plus', int(7.5 * Z)); screen.blit(ic, ic.get_rect(center=(cx, cy)))
                 continue
             if S['minute'] < st['opened']:
                 frac = 1 - (st['opened'] - S['minute']) / 180

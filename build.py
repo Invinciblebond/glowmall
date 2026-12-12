@@ -44,6 +44,14 @@ def main():
     html = patch(open(idx, encoding='utf-8').read())
     open(idx, 'w', encoding='utf-8').write(html)
     if '--pages' in sys.argv:
+        # the game zip under a neutral name, fetched by the page itself (cache-busted per build)
+        import hashlib
+        from loader_patch import patch_game_fetch
+        apk = os.path.join(OUT, 'glowmall.apk')
+        tag = hashlib.sha1(open(apk, 'rb').read()).hexdigest()[:10]
+        shutil.copy(apk, os.path.join(OUT, 'glowmall-game.zip'))
+        html = patch_game_fetch(open(idx, encoding='utf-8').read(), 'glowmall-game.zip?v=' + tag, os.path.getsize(apk))
+        open(idx, 'w', encoding='utf-8').write(html)
         docs = os.path.join(ROOT, 'docs')
         shutil.rmtree(docs, ignore_errors=True)
         shutil.copytree(OUT, docs, ignore=shutil.ignore_patterns('*.tar.gz'))

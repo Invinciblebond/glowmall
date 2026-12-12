@@ -116,6 +116,64 @@ PY_HELPER = ('    def _gm(p, text, cap=None):\n'
              '            pass\n\n')
 
 
+GAME_JS = '''
+    <script id="gm-game-fetch">
+    // Download the game files ourselves (pygbag's fetch helper waits forever on any error, and some
+    // browsers' shields interfere with .apk files): retries, real progress, and a visible error message.
+    (function () {
+        var url = %(url)s, size = %(size)d;
+        window.GM_GAME_READY = false; window.GM_GAME_ERR = ''; window.GM_GAME_BYTES = null;
+        function get(n) {
+            return fetch(url, { cache: 'no-cache' }).then(function (r) {
+                if (!r.ok) throw new Error('HTTP ' + r.status);
+                if (!r.body || !window.TransformStream) return r.arrayBuffer();
+                var seen = 0;
+                return new Response(r.body.pipeThrough(new TransformStream({ transform: function (c, ctl) {
+                    seen += c.byteLength; if (window.GM_LOAD) GM_LOAD.track('game', seen, size); ctl.enqueue(c); } }))).arrayBuffer();
+            }).catch(function (e) {
+                if (n > 0) return new Promise(function (ok) { setTimeout(ok, 800); }).then(function () { return get(n - 1); });
+                throw e;
+            });
+        }
+        get(2).then(function (buf) {
+            window.GM_GAME_BYTES = new Uint8Array(buf); window.GM_GAME_READY = true;
+            if (window.GM_LOAD) GM_LOAD.track('game', size, size);
+        }, function (e) {
+            window.GM_GAME_ERR = String(e && e.message || e || 'network error');
+            console.error('[glowmall] game files failed', e);
+        });
+        window.GM_GAME_WRITE = function (path) {
+            var fs = window.FS || (window.Module && Module.FS);
+            fs.writeFile(path, window.GM_GAME_BYTES); window.GM_GAME_BYTES = null; return path;
+        };
+    })();
+    </script>
+'''
+
+PY_GAME = '''        import zipfile
+        # game files come from the page's own download (see gm-game-fetch), not pygbag's fopen
+        while not platform.window.GM_GAME_READY:
+            err = str(platform.window.GM_GAME_ERR or "")
+            if err:
+                _gm(45, "Couldn't download the game (" + err + "). Please refresh.", 45)
+                return
+            await asyncio.sleep(0.05)
+        local = platform.window.GM_GAME_WRITE("/tmp/glowmall-game.zip")
+        with zipfile.ZipFile(str(local)) as zip_ref:
+            zip_ref.extractall(appdir.as_posix())
+'''
+
+
+def patch_game_fetch(html, url, size):
+    """Pages build: fetch the game zip from JS instead of platform.fopen("glowmall.apk")."""
+    import json
+    html = _sub(html, r'        import zipfile\n        async with platform\.fopen\("glowmall\.apk", "rb"\) as archive:\n'
+                      r'            with zipfile\.ZipFile\(archive\) as zip_ref:\n                zip_ref\.extractall\(appdir\.as_posix\(\)\)\n',
+                lambda m: PY_GAME, 'the glowmall.apk unpack step')
+    html = _sub(html, r'</head>', lambda m: GAME_JS % {'url': json.dumps(url), 'size': size} + '</head>', 'the </head> tag')
+    return html
+
+
 def _sub(html, pat, repl, what, flags=0):
     new, n = re.subn(pat, repl, html, count=1, flags=flags)
     if not n:

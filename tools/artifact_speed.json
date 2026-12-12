@@ -36,21 +36,20 @@
   ]
  },
  "game": {
-  "key": "/_blob/e7f46d454f02f1c1fd346c8b9e0d0ea1",
+  "key": "/_blob/84cbe4c0b56f34b751ea4072711a7665",
   "tries": [
    {
-    "url": "/_blob/e7f46d454f02f1c1fd346c8b9e0d0ea1",
-    "size": 2494873
+    "url": "/_blob/84cbe4c0b56f34b751ea4072711a7665",
+    "size": 3285967
    },
    {
     "url": "game/glowmall-data.js",
     "b64": true,
-    "size": 3326500
+    "size": 4381292
    }
   ],
   "sources": [
-   "/_blob/e7f46d454f02f1c1fd346c8b9e0d0ea1",
-   "/_blob/435fefd85958cfe557d88c98fcf51c97"
+   "/_blob/84cbe4c0b56f34b751ea4072711a7665"
   ]
  },
  "wheel": {

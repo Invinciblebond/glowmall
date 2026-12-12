@@ -4,7 +4,10 @@ from collections import OrderedDict
 import pygame
 
 BASE = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'assets')
-UNIT_PX = 3  # art is authored at 3 px per world unit
+def _unit_px():
+    try: return int(json.load(open(os.path.join(BASE, 'art', 'atlas.json'))).get('unit_px', 3))
+    except Exception: return 3
+UNIT_PX = _unit_px()  # art is authored at this many px per world unit (atlas.json)
 
 
 def path(*p): return os.path.join(BASE, *p)
