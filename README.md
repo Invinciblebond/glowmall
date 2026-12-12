@@ -13,6 +13,7 @@ loader page that pygbag generates automatically.
 ```bash
 pip install -r requirements.txt
 python build.py                                    # packages the game into build/web
+python build.py --pages                            # static build into docs/ for GitHub Pages
 python -m uvicorn server.server:app --port 8000    # serves it
 ```
 Open http://localhost:8000 and tap/click once to start (browsers need a tap before sound can play).

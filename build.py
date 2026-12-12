@@ -21,6 +21,10 @@ def main():
     shutil.copy(os.path.join(ROOT, 'main.py'), STAGE)
     shutil.copytree(os.path.join(ROOT, 'game'), os.path.join(STAGE, 'game'), ignore=shutil.ignore_patterns('__pycache__'))
     shutil.copytree(os.path.join(ROOT, 'assets'), os.path.join(STAGE, 'assets'))
+    # --pages: static build for GitHub Pages (no backend, so cloud backup is hidden)
+    if '--pages' in sys.argv:
+        with open(os.path.join(STAGE, 'game', 'target.py'), 'w') as f:
+            f.write("TARGET = 'pages'\n")
     # favicon from the heart icon
     import pygame
     pygame.init()
@@ -31,6 +35,12 @@ def main():
     subprocess.run([sys.executable, '-m', 'pygbag', '--build', '--no_opt', '--title', 'Glow Mall', '--ume_block', '1', STAGE], check=True)
     shutil.rmtree(OUT, ignore_errors=True)
     shutil.copytree(os.path.join(STAGE, 'build', 'web'), OUT)
+    if '--pages' in sys.argv:
+        docs = os.path.join(ROOT, 'docs')
+        shutil.rmtree(docs, ignore_errors=True)
+        shutil.copytree(OUT, docs, ignore=shutil.ignore_patterns('*.tar.gz'))
+        open(os.path.join(docs, '.nojekyll'), 'w').close()
+        print('GitHub Pages copy ->', docs)
     print('Built ->', OUT, os.listdir(OUT))
 
 
