@@ -131,6 +131,8 @@ def patch(html):
     html = html.replace('msg  = "Ready to start ! Please click/touch page"', 'msg  = "Tap anywhere to open Glow Mall"')
     html = html.replace("background-color:powderblue;", "background-color:#fde4ec;")
     html = html.replace("color: rgb(120, 120, 120);", "color: #c2185b;")
+    # always unpack the .apk (a zip, shipped in docs/) instead of the .tar.gz that pygbag picks off itch.io
+    html = html.replace("    if platform.window.location.host.find('.itch.zone')>0:\n", "    if True:\n")
     # --- loader card + style/script ---
     html = _sub(html, r'<div id="infobox">[^<]*</div>', lambda m: CARD, 'the infobox element')
     html = _sub(html, r'</head>', lambda m: STYLE + '</head>', 'the </head> tag')
