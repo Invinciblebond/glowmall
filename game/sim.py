@@ -1,5 +1,5 @@
 """Glow Mall economy simulation. Pure Python, no pygame. State is plain dicts so it saves as JSON."""
-import math, random
+import copy, math, random
 from . import data as D
 
 SAVE_VERSION = 3
@@ -28,7 +28,7 @@ def new_game(mall_name='Glow Mall', player_name='You', seed=None):
         history=[], today=None, trends=dict(current=[], next=[], hype={}, report_until=-1),
         season_idx=0, weather='sunny', goals=[], achievements=[], news=[], stats=dict(total_customers=0, viral=0, workouts=0, restocks=0),
         candidates=[], settings=dict(music=0.6, sfx=0.8, ambience=True, quality='auto', autosave=True),
-        tutorial=0, last_real=0, sale_events=0, influencer_today={}, uid=0,
+        tutorial=0, last_real=0, sale_events=0, influencer_today={}, uid=0, closed_today=None,
     )
     for c in D.CITIES:
         S['cities'][c['key']] = new_city(c)
@@ -57,7 +57,8 @@ def hour(S): return (S['minute'] % MIN_PER_DAY) / 60.0
 def season(S): return D.SEASONS[(day(S) // D.SEASON_LEN) % 4]
 def season_day(S): return day(S) % D.SEASON_LEN + 1
 def is_open(S): return OPEN_H <= hour(S) < CLOSE_H
-def city_def(key): return next(c for c in D.CITIES if c['key'] == key)
+_CITY_BY_KEY = {c['key']: c for c in D.CITIES}
+def city_def(key): return _CITY_BY_KEY[key]   # dict lookup: called for every store on every sim tick
 
 
 def news(S, text, icon='notify'):
@@ -277,8 +278,21 @@ def place_decor(S, ck, slot, key):
     name, cost, attract, aff = D.DECOR[key]
     cost *= city_def(ck)['rent']
     if not can_afford(S, cost): return False, 'Not enough cash'
+    _drop_decor_value(S, ck, slot)   # replacing: the old piece stops counting as an asset
     spend(S, cost, 'capex'); C['decor'][slot] = key; C['invest'] += cost * 0.5
     return True, f"Placed {name}!"
+
+
+def _drop_decor_value(S, ck, slot):
+    C = S['cities'][ck]; old = C['decor'][slot]
+    if old in D.DECOR: C['invest'] = max(0.0, C['invest'] - D.DECOR[old][1] * city_def(ck)['rent'] * 0.5)
+
+
+def remove_decor(S, ck, slot):
+    C = S['cities'][ck]
+    if not C['decor'][slot]: return False, 'Nothing here'
+    _drop_decor_value(S, ck, slot); C['decor'][slot] = None
+    return True, 'Decor removed'
 
 
 def unlock_city(S, ck):
@@ -314,11 +328,18 @@ def mall_attract(S, ck):
     return a
 
 
+_EVENT_MEMO = [None, None]
+
+
 def event_now(S):
-    sn = season(S); sd = season_day(S)
+    """Current seasonal event (depends only on the day; memoised because every store asks every sim tick). Read-only."""
+    d = day(S)
+    if _EVENT_MEMO[0] == d: return _EVENT_MEMO[1]
+    sn = season(S); sd = season_day(S); res = None
     for (es, start, length, name, boosts, traffic) in D.EVENTS:
-        if es == sn and start <= sd < start + length: return dict(name=name, boosts=boosts, traffic=traffic)
-    return None
+        if es == sn and start <= sd < start + length: res = dict(name=name, boosts=boosts, traffic=traffic); break
+    _EVENT_MEMO[0] = d; _EVENT_MEMO[1] = res
+    return res
 
 
 def trend_mult(S, stype):
@@ -550,11 +571,18 @@ class Sim:
         if S['cash'] < 0:
             news(S, 'Cash is negative! Take a loan, cut costs or sell a store.', 'bank')
             self.emit('toast', 'Cash is below zero!', 'bank', 'error')
+        S['closed_today'] = dict(td)   # what the report saw; anything booked after closing moves to tomorrow's report
         self.emit('dayend', summary)
 
     def _new_day(self):
         S = self.S; d = day(S)
+        old, snap = S['today'], S.get('closed_today')
         S['today'] = fresh_day(S)
+        if snap:   # spending/sales between closing and midnight (night builds, training, late shoppers...) were not reported
+            for k, v in old.items():
+                if isinstance(v, (int, float)) and k in S['today'] and abs(v - snap.get(k, 0)) > 1e-9:
+                    S['today'][k] += v - snap.get(k, 0)
+        S['closed_today'] = None
         S['influencer_today'] = {}
         S['confidence'] = clamp(S['confidence'] - 3, 0, 100)
         if d % 7 == 0:
@@ -563,6 +591,14 @@ class Sim:
             news(S, f"{season(S)} has arrived!", 'flower')
             self.emit('toast', f"Welcome, {season(S)}!", 'flower', 'sparkle')
         roll_weather(S, self.rnd)
+        # goals completed at closing but not claimed yet would be thrown away by new_goals: pay them out
+        got_s = got_c = 0
+        for i, g in enumerate(S['goals']):
+            if g.get('done') and not g.get('claimed'):
+                got_s += g['reward']['sparkles']; got_c += g['reward']['cash']; claim_goal(S, i)
+        if got_s or got_c:
+            news(S, f"Unclaimed goal rewards added: +{got_s} sparkles, +${got_c:,}.", 'goals')
+            self.emit('toast', f"Goal rewards collected: +{got_s} sparkles, +${got_c:,}", 'goals', 'levelup')
         new_goals(S, self.rnd)
         refresh_candidates(S, self.rnd)
         ev = event_now(S)
@@ -582,7 +618,9 @@ class Sim:
         tax = S['tax_payable']
         income_tax = max(0.0, S['week_profit']) * 0.10
         S['cash'] -= tax + income_tax
-        S['today']['other'] += 0
+        # sales tax was already booked as a daily expense when it accrued; income tax is new, so book it now
+        # (it shows in the P&L as 'Other' on the day it is paid)
+        S['today']['other'] += income_tax
         news(S, f"Weekly taxes paid: ${tax:,.0f} sales tax + ${income_tax:,.0f} income tax.", 'bank')
         S['tax_payable'] = 0.0; S['week_profit'] = 0.0; S['week_revenue'] = 0.0
         S['week_spend'] = dict(marketing=0.0, restock=0.0)
@@ -684,7 +722,9 @@ def repay_loan(S, loan_id):
     L = next((x for x in S['loans'] if x['id'] == loan_id), None)
     if not L: return False, 'No such loan'
     if not can_afford(S, L['balance']): return False, 'Not enough cash to pay it off'
-    S['cash'] -= L['balance']; S['loans'].remove(L); S['credit'] = clamp(S['credit'] + 10, 300, 850)
+    S['cash'] -= L['balance']; S['loans'].remove(L)
+    # credit only rewards a real repayment history; borrow-and-repay-instantly used to farm +10 per click
+    if L['paid'] >= 7: S['credit'] = clamp(S['credit'] + 10, 300, 850)
     unlock_achievement(S, 'debt_free')
     return True, 'Loan paid off early!'
 
@@ -797,7 +837,24 @@ def migrate(S):
     base = new_game(S.get('mall_name', 'Glow Mall'), seed=1)
     for k, val in base.items():
         if k not in S: S[k] = val
+        elif isinstance(val, dict) and isinstance(S[k], dict) and k != 'cities':
+            _fill(S[k], val)     # nested settings/stats/owned/budgets... added in later versions
     for ck, C in base['cities'].items():
         if ck not in S['cities']: S['cities'][ck] = C
+        else:
+            _fill(S['cities'][ck], C)
+            dec = S['cities'][ck]['decor']; dec.extend([None] * (len(C['decor']) - len(dec)))
+    tmpl = make_store(base, 'boba', 'rosewood'); ptmpl = tmpl['prods'][0]
+    for _, _, st in all_stores(S):
+        _fill(st, tmpl)
+        for p in st['prods']: _fill(p, ptmpl)
+    for i, g in enumerate(S['goals']): _fill(g, dict(done=False, claimed=False, reward=dict(sparkles=0, cash=0)))
     S['version'] = SAVE_VERSION
     return S
+
+
+def _fill(dst, src):
+    """add keys missing from dst (recursively for dicts) without touching existing values"""
+    for k, v in src.items():
+        if k not in dst: dst[k] = copy.deepcopy(v)
+        elif isinstance(v, dict) and isinstance(dst[k], dict): _fill(dst[k], v)

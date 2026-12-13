@@ -15,7 +15,7 @@ def draw_panel(app, rect):
     ui = app.ui; s = ui.s
     r = pygame.Rect(rect)
     rad = 26
-    ui.shadow(r, rad, 16, 60)
+    ui.shadow(r, rad, 16, 60, covered=s(rad))   # the panel layer (opaque but for its rounded corners) covers r
     period = {'style': 0.08, 'store': 0.6, 'studio': 1.0}.get(app.panel, 1.0)
     key = ('panel', app.panel, app.sel_lot, app.tabs.get('store'), app.tabs.get('fin'), app.style_cat, app.decor_slot, app.modal is None)
     corners = (1, 1, 0, 0) if app.sheet_mode else (1, 0, 1, 0)
@@ -561,8 +561,11 @@ def p_studio(app, x, y, w):
 def workout_overlay(app):
     ui = app.ui; s = ui.s; scr = app.screen; W, H = scr.get_size(); wk = app.workout
     top, bot = (255, 214, 231), (214, 196, 255)
-    grad = pygame.Surface((1, 2)); grad.set_at((0, 0), top); grad.set_at((0, 1), bot)
-    scr.blit(pygame.transform.smoothscale(grad, (W, H)), (0, 0))
+    bgs = getattr(app, '_workout_bg', None)
+    if bgs is None or bgs.get_size() != (W, H):   # full-screen smoothscale once, not every frame of the workout
+        grad = pygame.Surface((1, 2)); grad.set_at((0, 0), top); grad.set_at((0, 1), bot)
+        bgs = app._workout_bg = pygame.transform.smoothscale(grad, (W, H))
+    scr.blit(bgs, (0, 0))
     t = wk['t']; name, frame, fee, gain = D.WORKOUTS[wk['key']]
     for i in range(14):
         a = t * 0.6 + i * 0.9
@@ -710,7 +713,7 @@ def p_decor(app, x, y, w):
                     else: app.toast('Not enough cash', 'coin', 'error')
             y += ((len(items) + cols - 1) // cols) * s(118)
             if cur and ui.button((x, y, w, s(40)), 'Remove (free)', 'ghost', size=12):
-                Cc['decor'][slot] = None; app.decor_slot = None; app.toast('Decor removed', 'palette', 'pop')
+                G.remove_decor(S, ck, slot); app.decor_slot = None; app.toast('Decor removed', 'palette', 'pop')
             y += s(50)
     return y
 
@@ -767,7 +770,8 @@ def p_settings(app, x, y, w):
     y = section(ui, x, y, w, 'YOUR SAVE')
     ui.wrap('Progress saves to this browser automatically every few seconds and whenever you leave the page.', x, y, w, 11, C['muted']); y += s(40)
     if ui.button((x, y, w, s(44)), 'Save now', 'primary', icon='cloud', size=12.5):
-        app.result((app.save(True), 'Saved to this device!'), 'cloud', 'notify')
+        ok = app.save(True)
+        app.result((ok, 'Saved to this device!' if ok else 'Could not save! Browser storage is full or blocked.'), 'cloud', 'notify')
     y += s(52)
     half = (w - s(8)) / 2
     if ui.button((x, y, half, s(44)), 'Copy save code', 'secondary', size=11.5):
@@ -782,7 +786,7 @@ def p_settings(app, x, y, w):
         def load(code):
             if not code or not code.strip(): return
             try:
-                newS = G.migrate(IO.decode_save(code)); app.S.clear(); app.S.update(newS); app.sim.S = app.S; app.world.bg = None; app.world.agents.clear()
+                swap_state(app, G.migrate(IO.decode_save(code)))
                 app.save(True); app.toast('Save loaded!', 'cloud', 'levelup')
             except Exception: app.toast('That code did not work', 'emote_angry', 'error')
         app.text_modal('Load a save code', '', load, multiline=True, placeholder='Paste your GLOW1: code here', ok='Load',
@@ -799,7 +803,7 @@ def p_settings(app, x, y, w):
                 status, data = IO.http_json('GET', f'/api/backup/{bid.strip()}')
                 if status == 200:
                     try:
-                        newS = G.migrate(IO.decode_save(data['code'])); app.S.clear(); app.S.update(newS); app.sim.S = app.S; app.world.bg = None; app.world.agents.clear()
+                        swap_state(app, G.migrate(IO.decode_save(data['code'])))
                         app.save(True); app.toast('Backup restored!', 'cloud', 'levelup')
                     except Exception: app.toast('Backup was damaged', 'emote_angry', 'error')
                 else: app.toast('Backup ID not found', 'emote_angry', 'error')
@@ -818,9 +822,19 @@ def p_settings(app, x, y, w):
     return y + s(50)
 
 
+def swap_state(app, newS):
+    """Replace the whole game state in place (load code, cloud restore, start over)."""
+    if not isinstance(newS, dict) or not isinstance(newS.get('cities'), dict): raise ValueError('not a Glow Mall save')
+    app.S.clear(); app.S.update(newS); app.sim.S = app.S; app.sim.acc.clear()
+    app.world.bg = None; app.world.agents.clear()
+    app.audio.settings = app.S['settings']   # Audio keeps a reference to the settings dict, which was just replaced
+    app.sel_lot = None; app.decor_slot = None; app.focus_floor = 0
+    if app.panel == 'store': app.panel = None
+
+
 def reset(app):
     IO.storage_remove(IO.SAVE_KEY); IO.storage_remove(IO.BACKUP_KEY)
-    newS = G.new_game(); app.S.clear(); app.S.update(newS); app.sim.S = app.S; app.world.bg = None; app.world.agents.clear()
+    swap_state(app, G.new_game())
     app.panel = None; app.modal = dict(kind='welcome'); app.update_view(); app.save(True)
 
 
@@ -829,20 +843,39 @@ PANELS = {'build': _wrap(p_build), 'store': _wrap(p_store), 'finance': _wrap(p_f
 
 
 # ================================================================== modals
+DIM_BANDS = 4
+
+
+def dim_backdrop(app, dim):
+    """Dims everything under a modal. A full-screen alpha blend costs ~30 ms per frame in WebAssembly, so the dimmed
+    picture is kept and only one horizontal band of it (1/DIM_BANDS of the rows) is re-dimmed from the fresh frame each
+    frame: the background keeps animating (each band at 60/DIM_BANDS fps) and the screen gets one opaque copy."""
+    scr = app.screen; W, H = scr.get_size(); c = getattr(app, '_dimc', None); f = app.ui.frame
+    if c is None or c['surf'].get_size() != (W, H) or c['frame'] != f - 1:
+        surf = scr.copy(); surf.blit(dim, (0, 0))   # modal just opened: dim the whole frame once
+        c = app._dimc = dict(surf=surf, frame=f, band=0)
+    else:
+        bh = -(-H // DIM_BANDS); band = pygame.Rect(0, c['band'] * bh, W, bh).clip(scr.get_rect())
+        c['surf'].blit(scr, band, band); c['surf'].blit(dim, band, band)
+        c['band'] = (c['band'] + 1) % DIM_BANDS; c['frame'] = f
+    scr.blit(c['surf'], (0, 0))
+
+
 def draw_modal(app):
     ui = app.ui; s = ui.s; scr = app.screen; W, H = scr.get_size(); M = app.modal
     dim = getattr(app, '_dim', None)
     if dim is None or dim.get_size() != (W, H):
         dim = pygame.Surface((W, H), pygame.SRCALPHA); dim.fill((60, 20, 50, 110)); app._dim = dim
-    scr.blit(dim, (0, 0))
+    dim_backdrop(app, dim)
     ui.region(pygame.Rect(0, 0, W, H))
     mw = min(W - s(32), s(440))
     k = M['kind']; S = app.S
     if k == 'text':
         multi = M['multiline']
-        fh = s(170) if multi else s(52)
         note_h = ui.wrap(M['note'], 0, 0, mw - s(48), 11.5, draw=False) if M['note'] else 0
-        r = pygame.Rect(0, 0, mw, s(78) + fh + note_h + s(96)); r.center = (W // 2, H // 2 if not app.dev['touch'] else max(r.h // 2 + s(20), H // 3)); ui.card(r, radius=26)
+        fh = s(52) if not multi else max(s(60), min(s(170), H - s(16) - (s(78) + note_h + s(96))))   # short landscape screens
+        r = pygame.Rect(0, 0, mw, s(78) + fh + note_h + s(96)); r.center = (W // 2, H // 2 if not app.dev['touch'] else max(r.h // 2 + s(20), H // 3))
+        r.bottom = min(r.bottom, H - s(8)); r.top = max(r.top, 0); ui.card(r, radius=26)
         ui.text(M['title'], r.x + s(24), r.y + s(26), 18, C['text'], 'bold', 'midleft')
         fr = pygame.Rect(r.x + s(24), r.y + s(52), r.w - s(48), fh)
         ui.rect(fr, C['panel2'], 12); ui.rect(fr, C['pink'], 12, max(2, s(2)))
@@ -870,11 +903,14 @@ def draw_modal(app):
     elif k == 'welcome':
         intro = "Open cute shops, keep shoppers happy and grow your mall across 5 cities. A quick 4-step tour will show you how."
         th = ui.wrap(intro, 0, 0, mw - s(52), 12.5, draw=False)
-        r = pygame.Rect(0, 0, mw, min(H - s(30), s(176) + s(32) + th + s(10) + s(22) + s(18) + s(126)))   # fits its content
+        rest = s(32) + th + s(10) + s(22) + s(18) + s(126)
+        art = max(s(30), min(s(176), H - s(30) - rest))   # the waving girl shrinks (or hides) on short landscape screens
+        r = pygame.Rect(0, 0, mw, art + rest)   # fits its content
         r.center = (W // 2, H // 2); ui.card(r, radius=30)
-        img = app.assets.char_frame(S['outfit'], 'wave', s(150) / 144 / AR)
-        scr.blit(img, img.get_rect(midtop=(r.centerx, r.y + s(16))))
-        y = r.y + s(176)
+        if art >= s(70):
+            img = app.assets.char_frame(S['outfit'], 'wave', (art - s(26)) / 144 / AR)
+            scr.blit(img, img.get_rect(midtop=(r.centerx, r.y + s(16))))
+        y = r.y + art
         ui.text('Welcome to Glow Mall!', r.centerx, y, 22, C['pink_d'], 'bold', 'center'); y += s(32)
         y += ui.wrap(intro, r.x + s(26), y, r.w - s(52), 12.5, C['text'], 'regular')
         y += s(10)
@@ -891,18 +927,20 @@ def draw_modal(app):
     elif k == 'dayend':
         sm = M['s']
         r = pygame.Rect(0, 0, mw, min(H - s(30), s(440))); r.center = (W // 2, H // 2); ui.card(r, radius=28)
+        short = r.h < s(440)   # phone in landscape: 3 columns, no subtitle, so the stats do not run under the button
         ui.text(f"Day {sm['day'] + 1} wrap-up", r.centerx, r.y + s(30), 21, C['pink_d'], 'bold', 'center')
-        ui.text('The mall is closing. Here is how today went:', r.centerx, r.y + s(58), 11.5, C['muted'], 'medium', 'center')
-        x = r.x + s(22); w = r.w - s(44); y = r.y + s(84)
+        if not short: ui.text('The mall is closing. Here is how today went:', r.centerx, r.y + s(58), 11.5, C['muted'], 'medium', 'center')
+        x = r.x + s(22); w = r.w - s(44); y = r.y + s(56 if short else 84)
         costs = sm['cogs'] + sm['wages'] + sm['rent'] + sm['utilities'] + sm['upkeep'] + sm['marketing'] + sm['interest'] + sm['tax'] + sm['other']
         y = grid_boxes(ui, x, y, w, [('Sales', money(sm['revenue']), C['green'], 'coin'), ('Costs', money(costs), C['red'], 'box'),
                                     ('Profit', money(sm['profit']), C['green'] if sm['profit'] >= 0 else C['red'], 'trend'), ('Shoppers', f"{sm['customers']:,}", None, 'staff'),
-                                    ('Happy', f"{sm['avg_sat'] * 100:.0f}%", C['pink_d'], 'heart'), ('Walked out', str(sm['lost']), C['red'] if sm['lost'] else None, 'emote_angry')], h=58)
+                                    ('Happy', f"{sm['avg_sat'] * 100:.0f}%", C['pink_d'], 'heart'), ('Walked out', str(sm['lost']), C['red'] if sm['lost'] else None, 'emote_angry')],
+                       cols=3 if short else 2, h=58)
         done = sum(1 for g in S['goals'] if g['done'])
-        ui.text(f"Goals completed: {done}/3" + ('  - claim them in Goals!' if done else ''), x, y + s(6), 12, C['text'], 'bold')
+        ui.text(f"Goals completed: {done}/3" + ('  - claim them in Goals!' if done else ''), x, y + s(6), 12, C['text'], 'bold', maxw=w)
         y += s(34)
         best = max(G.all_stores(S), key=lambda t: t[2]['hist'][-1][1] if t[2]['hist'] else 0, default=None)
-        if best and best[2]['hist']:
+        if best and best[2]['hist'] and y + s(20) < r.bottom - s(72):
             ui.text(f"Star store: {D.STORE_TYPES[best[2]['type']]['name']} ({money(best[2]['hist'][-1][1])})", x, y, 12, C['muted'], 'medium', maxw=w)
         if ui.button((r.x + s(22), r.bottom - s(70), r.w - s(44), s(50)), 'Good night!', 'primary', icon='moon', size=14):
             app.modal = None; app.skip_night = True; app.speed_i = max(1, app.speed_i); app.audio.sfx('sparkle', 0.6)
@@ -962,7 +1000,7 @@ def tutorial_hint(app):
             side = v.left + s(16) if tg.centerx > v.centerx else v.right - s(16) - w
             r.x = max(v.left + s(12), min(side, v.right - s(12) - w)); r.y = v.bottom - s(24) - h
     ui.region(r)
-    ui.shadow(r, 22, 12, 60)
+    ui.shadow(r, 22, 12, 60, covered=s(22))
     ui.rect(r, C['pink'], 22)
     ui.text(f"Tutorial {t}/4", r.x + pad, r.y + s(20), 11, (255, 228, 240), 'bold', 'midleft')
     for k in range(4):
@@ -1045,6 +1083,6 @@ def photo_mode(app):
         app.draw_toasts(); return
     top = pygame.Rect(0, 0, W, s(54)); ui.region(top)
     pygame.draw.rect(scr, (255, 255, 255), top)
-    ui.text('Photo mode · drag to frame your shot', s(16), top.centery, 14, C['text'], 'bold', 'midleft')
+    ui.text('Photo mode · drag to frame your shot', s(16), top.centery, 14, C['text'], 'bold', 'midleft', maxw=W - s(160))
     if ui.button((W - s(130), top.y + s(8), s(118), s(38)), 'Hide UI', 'ghost', size=12): P['hide'] = True
     app.draw_toasts()

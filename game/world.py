@@ -1,14 +1,18 @@
 """The mall view: pre-rendered layers, sky + skyline, day/night lighting, weather, shoppers, player and pet."""
-import math, random
+import math, random, time
 import pygame
 from . import sim as G, data as D
-from .assets import random_outfit, UNIT_PX, hexrgb, outfit_key
+from .assets import random_outfit, UNIT_PX, hexrgb, outfit_key, fast_sprite
 
 SKY_H = 30; UF_TOP = 30; STORE_H = 80; UF_WALK = 110; RAIL_Y = 124; FASCIA = 136; GF_TOP = 146; GF_WALK = 226; WORLD_H = 262
 ENTR_X, ESC_X, LOT0, LOT_W = 0, 100, 172, 100
 GF_FEET = (236, 252); UF_FEET = (117, 127)
 ESC_BOT = (ESC_X + 9, 246); ESC_TOP = (ESC_X + 56, 122)
 PEOPLE = 0.85
+WHITE = (255, 255, 255)
+SCREEN_BG = (252, 228, 238)   # app background colour (shows where the world does not cover the view)
+TINT_CHUNK_PX = 250000        # pixels of the night-tinted background rebuilt per frame (spreads a ~4 MP job over frames)
+CHAR_BUILD_BUDGET = 0.003     # s per frame for re-tinting shopper sprites after a light change (others keep the last tint)
 
 
 def world_w(n): return LOT0 + n * LOT_W + 30
@@ -51,6 +55,7 @@ class World:
         self.app = app; self.A = app.assets
         self.Z = 2.5; self.cam = 0.0; self.cam_v = 0.0; self.vx = 0; self.vy = 0; self.vy_target = 0; self.view = pygame.Rect(0, 0, 10, 10)
         self.bg = None; self.front = None; self.sig = None; self.city = None; self.cur_tint = (255, 255, 255); self._tinted = None
+        self._tjob = None; self._spare = None; self._shown = WHITE; self._white = None; self._prev_tint = None; self._sky_t = -1.0
         self.rail = None; self.decor_sprites = []; self.rail_y = 0
         self.agents = []; self.outfits = []; self.rnd = random.Random(5)
         self.player = dict(x=48.0, y=246.0, floor=0, path=[], face=1, frame_t=0.0, moving=False, wave=0.0)
@@ -92,11 +97,13 @@ class World:
         S = self.app.S; ck = S['active_city']; C = S['cities'][ck]; n = self.n_lots(); Z = self.Z
         theme = self.A.themes[C['theme']]
         W, H = int(world_w(n) * Z), int(WORLD_H * Z)
-        bg = pygame.Surface((W, H)); front = pygame.Surface((W, H), pygame.SRCALPHA)
+        scr = pygame.display.get_surface()
+        bg = pygame.Surface((W, H), 0, scr) if scr else pygame.Surface((W, H))   # display format: no final convert() copy
         sc = Z / UNIT_PX
         wall = self.A.scaled('misc', 'wall/' + C['theme'], sc); ww = wall.get_width()
-        for x in range(0, W, ww):
-            for y in range(0, H, wall.get_height()): bg.blit(wall, (x, y))
+        tile = pygame.Surface(wall.get_size(), 0, bg); tile.fill((0, 0, 0)); tile.blit(wall, (0, 0))   # wall over black, once
+        for x in range(0, W, ww):   # (tiles never overlap, so opaque copies give exactly the blended result)
+            for y in range(0, H, wall.get_height()): bg.blit(tile, (x, y))
         floor = self.A.scaled('misc', 'floor/' + C['theme'], sc); fw = floor.get_width()
         for (y0, y1) in ((UF_WALK, FASCIA), (GF_WALK, WORLD_H)):
             for x in range(0, W, fw):
@@ -162,20 +169,52 @@ class World:
             spr = self.A.scaled('misc', 'decor/' + key, sc * 0.9)
             cx = self.decor_x(slot, n) * Z
             self.decor_sprites.append((spr, int(cx - spr.get_width() / 2), int((WORLD_H - 1) * Z - spr.get_height())))
-        self.bg = bg.convert(); self.front = None; self.sig = self.signature(); self.city = ck
-        self._tinted = None
+        self.bg = bg if scr and bg.get_bitsize() == scr.get_bitsize() else bg.convert(); self.front = None; self.sig = self.signature(); self.city = ck
+        self._tinted = None; self._tjob = None; self._spare = None
+        # display copies of the front pieces, RLE-encoded (cheap to blit; the originals stay readable for tinting)
+        self._white = (fast_sprite(self.rail.copy()), [(fast_sprite(spr.copy()), x, y) for spr, x, y in self.decor_sprites])
 
-    def tinted(self, tint):
-        """bg / rail / decor multiplied by the current light colour; rebuilt only when the colour step changes"""
-        if tint == (255, 255, 255): return self.bg, self.rail, self.decor_sprites
-        if self._tinted and self._tinted[0] == tint: return self._tinted[1:]
-        bg = self.bg.copy(); bg.fill(tint, special_flags=pygame.BLEND_RGB_MULT)
+    def _tint_front(self, tint):
         rail = self.rail.copy(); rail.fill(tint, special_flags=pygame.BLEND_RGB_MULT)
         dec = []
         for spr, x, y in self.decor_sprites:
-            s2 = spr.copy(); s2.fill(tint, special_flags=pygame.BLEND_RGB_MULT); dec.append((s2, x, y))
-        self._tinted = (tint, bg, rail, dec)
-        return bg, rail, dec
+            s2 = spr.copy(); s2.fill(tint, special_flags=pygame.BLEND_RGB_MULT); dec.append((fast_sprite(s2), x, y))
+        return fast_sprite(rail), dec
+
+    def tinted(self, tint):
+        """bg / rail / decor multiplied by the light colour. Returns (shown_tint, bg, rail, decor).
+        A new colour step is built progressively (TINT_CHUNK_PX per frame) into a back buffer while the previous step stays
+        on screen, so dusk/dawn no longer cause a full-world copy+multiply hitch every few seconds."""
+        if tint == WHITE:
+            if self._shown != WHITE: self._prev_tint = self._shown
+            self._shown = WHITE; self._tjob = None; self._tinted = None; self._spare = None   # day: free the big buffers
+            return (WHITE, self.bg) + self._white
+        cur = self._tinted
+        if cur and cur[0] == tint:
+            if self._tjob is not None: self._spare = self._tjob['bg']; self._tjob = None
+            if self._shown != tint: self._prev_tint = self._shown
+            self._shown = tint; return cur
+        shown_ok = self._shown == WHITE or (cur and cur[0] == self._shown)
+        if not shown_ok:   # nothing valid on screen (fresh background, resize): build synchronously
+            bg = self.bg.copy(); bg.fill(tint, special_flags=pygame.BLEND_RGB_MULT)
+            self._tinted = (tint, bg) + self._tint_front(tint); self._tjob = None; self._prev_tint = self._shown; self._shown = tint
+            return self._tinted
+        job = self._tjob
+        if job is None:
+            back = self._spare if self._spare is not None and self._spare.get_size() == self.bg.get_size() else pygame.Surface(self.bg.get_size()).convert()
+            self._spare = None
+            job = self._tjob = dict(tint=tint, bg=back, x=0)
+        W, H = self.bg.get_size(); cols = max(32, TINT_CHUNK_PX // max(1, H))
+        r = pygame.Rect(job['x'], 0, min(cols, W - job['x']), H)
+        job['bg'].blit(self.bg, r, r); job['bg'].fill(job['tint'], r, special_flags=pygame.BLEND_RGB_MULT)
+        job['x'] += cols
+        if job['x'] >= W:   # finished: swap it in (the old tinted buffer becomes the next back buffer)
+            if cur: self._spare = cur[1]
+            t = job['tint']; self._tinted = (t, job['bg']) + self._tint_front(t); self._tjob = None
+            self._prev_tint = self._shown; self._shown = t
+            return self._tinted
+        if self._shown == WHITE: return (WHITE, self.bg) + self._white
+        return cur
 
     def lot_screen_rect(self, i):
         n = self.n_lots(); Z = self.Z
@@ -385,10 +424,12 @@ class World:
         S = self.app.S; Z = self.Z; v = self.view; h = G.hour(S); t = time.perf_counter()
         self.draw_backdrop(screen, h); t = self._p('backdrop', t)
         if self.bg is None: return
-        tint = self.light_tint(h); self.cur_tint = tint
-        bg, rail, decor = self.tinted(tint)
+        tint, bg, rail, decor = self.tinted(self.light_tint(h)); self.cur_tint = tint
         wy = int(self.vy); src = pygame.Rect(int(self.cam), 0, v.w, bg.get_height())
-        screen.blit(bg, (v.x, wy), src); t = self._p('bg', t)
+        screen.blit(bg, (v.x, wy), src)
+        gap = v.w - (bg.get_width() - int(self.cam))   # world narrower than the view: app background shows on the right
+        if gap > 0: screen.fill(SCREEN_BG, (v.right - gap, wy, gap, bg.get_height()))
+        t = self._p('bg', t)
         self.draw_sky_band(screen, h, wy); t = self._p('sky', t)
         self.draw_entities(screen, wy); t = self._p('ents', t)
         screen.blit(rail, (v.x, wy + self.rail_y), (int(self.cam), 0, v.w, rail.get_height()))
@@ -405,19 +446,29 @@ class World:
         if self.flash > 0:
             fl = pygame.Surface(v.size); fl.fill((255, 255, 255)); fl.set_alpha(int(self.flash * 200)); screen.blit(fl, v.topleft)
 
+    def gradient(self, kind, size, top, bot, n, rows=None):
+        """Vertical sky gradient, pixel-identical to smoothscaling an n-pixel column to `size`, but built as a smoothscaled
+        1-px column stretched sideways (nearest) and only `rows` tall: cheap enough to follow the sky colour every frame at
+        dusk instead of a full-view smoothscale per colour change. Cached per kind; rebuilt at most ~15x/s while colours move."""
+        rows = size[1] if rows is None else max(1, min(size[1], rows))
+        c = self._sky_cache.get(kind)
+        if c and c[0] == (size, top, bot) and c[1].get_height() >= rows: return c[1]
+        if c and c[0][0] == size and c[1].get_height() >= rows and 0 <= self.app.ui.time - c[2] < 1 / 15: return c[1]
+        col = pygame.Surface((1, n))
+        for i in range(n): col.set_at((0, i), mixc(top, bot, i / (n - 1)))
+        col = pygame.transform.smoothscale(col, (1, size[1]))
+        s = pygame.transform.scale(col.subsurface((0, 0, 1, rows)), (size[0], rows))
+        self._sky_cache[kind] = ((size, top, bot), s, self.app.ui.time)
+        return s
+
     def draw_backdrop(self, screen, h):
         v = self.view
         top, bot = keyed(SKY_KEYS, h, 0), keyed(SKY_KEYS, h, 1)
-        key = ('bd', v.size, top, bot)
-        s = self._sky_cache.get(key)
-        if s is None:
-            s = pygame.Surface((1, 64));
-            for i in range(64): s.set_at((0, i), mixc(top, bot, i / 63))
-            s = pygame.transform.smoothscale(s, v.size)
-            self._sky_cache = {k: val for k, val in self._sky_cache.items() if k[0] != 'bd'}
-            self._sky_cache[key] = s
         top_h = int(self.vy - v.top) + 2
-        if top_h > 0: screen.blit(s, v.topleft, (0, 0, v.w, top_h))
+        if self.bg is None: top_h = v.h
+        if top_h > 0:
+            s = self.gradient('bd', v.size, top, bot, 64, ((top_h + 63) // 64) * 64)
+            screen.blit(s, v.topleft, (0, 0, v.w, top_h))
         if self.vy > v.top + 4:
             nightness = max(0, 1 - sum(top) / 3 / 120)
             for (x, y, b) in self.stars:
@@ -425,7 +476,9 @@ class World:
                     c = int(150 + 105 * b * nightness)
                     screen.set_at((int(v.x + x * v.w), int(v.top + y * (self.vy - v.top))), (c, c, min(255, c + 20)))
             self.draw_skyline(screen, nightness)
-        if self.bg is None: screen.blit(s, v.topleft)
+        if self.bg is not None:   # rows below the world not covered by the floor colour (sub-pixel) show the app background
+            y0 = int(self.vy) + self.bg.get_height()
+            if y0 < v.bottom: screen.fill(SCREEN_BG, (v.x, y0, v.w, v.bottom - y0))
         if self.vy + WORLD_H * self.Z < v.bottom:
             pygame.draw.rect(screen, (250, 232, 242), (v.x, self.vy + WORLD_H * self.Z, v.w, v.bottom - self.vy - WORLD_H * self.Z))
 
@@ -447,6 +500,7 @@ class World:
                         if r.random() < (0.45 if night > 0.3 else 0.15):
                             pygame.draw.rect(s, (255, 226, 160, 200) if night > 0.3 else (255, 255, 255, 90), (wx_, wy_, 4, 5))
                 x += bw + r.randint(2, 14)
+            s = fast_sprite(s)   # mostly empty sky between/above the buildings: RLE skips it
             self.skyline = {key: s}
         screen.blit(s, (v.x, base - s.get_height()))
 
@@ -454,14 +508,7 @@ class World:
         Z = self.Z; v = self.view
         band = pygame.Rect(v.x, wy, v.w, int(SKY_H * Z))
         top, bot = keyed(SKY_KEYS, h, 0), keyed(SKY_KEYS, h, 1)
-        key = ('band', band.size, top, bot)
-        s = self._sky_cache.get(key)
-        if s is None:
-            s = pygame.Surface((1, 32))
-            for i in range(32): s.set_at((0, i), mixc(top, bot, i / 31))
-            s = pygame.transform.smoothscale(s, band.size)
-            self._sky_cache = {k: val for k, val in self._sky_cache.items() if k[0] != 'band'}
-            self._sky_cache[key] = s
+        s = self.gradient('band', band.size, top, bot, 32)
         screen.blit(s, band)
         night = max(0, 1 - sum(top) / 3 / 120)
         t = self.app.ui.time
@@ -514,16 +561,26 @@ class World:
         if S['pet']: ents.append((self.pet['y'] + 0.1, 'pet', self.pet))
         ents.sort(key=lambda e: e[0])
         fh = 48 * UNIT_PX * sc
+        A = self.A; tint = self.cur_tint; prev = self._prev_tint
+        clock = time.perf_counter; deadline = clock() + CHAR_BUILD_BUDGET
         for _, kind, e in ents:
             if kind == 'a':
                 riding = e.path and e.path[0][0] == 'ride'
                 fr = 'idle0' if (riding or e.state == 'inside') else f'walk{int(e.frame_t) % 4}'
-                img = self.A.char_frame(e.O, fr, sc, flip=e.face < 0 and fr != 'idle0', okey=e.done, tint=self.cur_tint)
-                x = v.x + e.x * Z - self.cam - img.get_width() / 2; y = wy + e.y * Z - fh + 2 * sc * UNIT_PX
+                flip = e.face < 0 and fr != 'idle0'
                 self.foot_shadow(screen, v.x + e.x * Z - self.cam, wy + e.y * Z, sc)
-                if e.alpha < 0.99:
-                    img = img.copy(); img.set_alpha(int(255 * max(0, e.alpha)))
-                screen.blit(img, (x, y))
+                if e.alpha < 0.99:   # fading in/out (a few at a time): plain sprite with surface alpha (set, blit, reset: no copy)
+                    spr, ox, oy, fw_, fh_ = A.char_fade(e.O, fr, sc, flip=flip, okey=e.done, tint=tint)
+                    spr.set_alpha(int(255 * max(0, e.alpha)))
+                else:
+                    t_ = tint
+                    if tint != WHITE and prev and clock() > deadline and not A.has_char_sprite(e.done, fr, sc, flip, tint) \
+                            and A.has_char_sprite(e.done, fr, sc, flip, prev):
+                        t_ = prev   # light just changed and this frame's re-tint budget is spent: last step's sprite for now
+                    spr, ox, oy, fw_, fh_ = A.char_sprite(e.O, fr, sc, flip=flip, okey=e.done, tint=t_)
+                x = v.x + e.x * Z - self.cam - fw_ / 2; y = wy + e.y * Z - fh + 2 * sc * UNIT_PX
+                screen.blit(spr, (int(x) + ox, int(y) + oy))
+                if e.alpha < 0.99: spr.set_alpha(255)
                 if e.vip and e.alpha > 0.5:
                     t = self.app.ui.time
                     for k in range(3):
@@ -538,10 +595,10 @@ class World:
             elif kind == 'p':
                 moving = e['moving']
                 fr = f'walk{int(e["frame_t"]) % 4}' if moving else ('wave' if e['wave'] > 0 else ('idle1' if int(self.app.ui.time * 0.7) % 3 == 0 else 'idle0'))
-                img = self.A.char_frame(S['outfit'], fr, sc, flip=moving and e['face'] < 0, tint=self.cur_tint)
+                spr, ox, oy, fw_, fh_ = A.char_sprite(S['outfit'], fr, sc, flip=moving and e['face'] < 0, tint=tint)
                 cx = v.x + e['x'] * Z - self.cam
                 self.foot_shadow(screen, cx, wy + e['y'] * Z, sc * 1.1)
-                screen.blit(img, (cx - img.get_width() / 2, wy + e['y'] * Z - fh + 2 * sc * UNIT_PX))
+                screen.blit(spr, (int(cx - fw_ / 2) + ox, int(wy + e['y'] * Z - fh + 2 * sc * UNIT_PX) + oy))
                 ic = self.A.icon('heart', int(7 * Z))
                 bob = math.sin(self.app.ui.time * 3) * 1.5 * Z
                 screen.blit(ic, (cx - ic.get_width() / 2, wy + e['y'] * Z - fh - 2 * Z + bob))
@@ -588,6 +645,11 @@ class World:
             pygame.draw.rect(small, c, inner, border_radius=3)
             s = pygame.transform.smoothscale(small, (w, h))
             s = pygame.transform.smoothscale(pygame.transform.smoothscale(s, (max(2, w // 3), max(2, h // 3))), (w, h))
+            # additive blits of pure black change nothing: crop to the lit pixels (~half the area, identical result)
+            m = pygame.mask.from_threshold(s, (0, 0, 0, 255), (1, 1, 1, 255)); m.invert()
+            rs = m.get_bounding_rects()
+            r = rs[0].unionall(rs[1:]) if rs else pygame.Rect(0, 0, 1, 1)
+            s = (s.subsurface(r).copy(), r.x, r.y)
             self._glow[k] = s
         return s
 
@@ -602,24 +664,30 @@ class World:
             if x > v.right or x + 96 * Z < v.left: continue
             y = wy + (UF_TOP if lot['floor'] else GF_TOP) * Z
             col = D.STORE_TYPES[st['type']]['color']
-            sign = self.glow_sprite(int(88 * Z), int(22 * Z), mixc(col, (255, 255, 255), 0.4), level)
-            screen.blit(sign, (x + 4 * Z, y + 4 * Z), special_flags=pygame.BLEND_RGB_ADD)
-            win = self.glow_sprite(int(60 * Z), int(50 * Z), (255, 214, 150) if open_ else (150, 120, 120), level)
-            screen.blit(win, (x + 5 * Z, y + 29 * Z), special_flags=pygame.BLEND_RGB_ADD)
+            g, ox, oy = self.glow_sprite(int(88 * Z), int(22 * Z), mixc(col, (255, 255, 255), 0.4), level)
+            screen.blit(g, (int(x + 4 * Z) + ox, int(y + 4 * Z) + oy), special_flags=pygame.BLEND_RGB_ADD)
+            g, ox, oy = self.glow_sprite(int(60 * Z), int(50 * Z), (255, 214, 150) if open_ else (150, 120, 120), level)
+            screen.blit(g, (int(x + 5 * Z) + ox, int(y + 29 * Z) + oy), special_flags=pygame.BLEND_RGB_ADD)
             if open_:
-                pool = self.glow_sprite(int(80 * Z), int(16 * Z), (255, 190, 150), max(1, level - 1))
-                screen.blit(pool, (x + 8 * Z, y + 78 * Z), special_flags=pygame.BLEND_RGB_ADD)
+                g, ox, oy = self.glow_sprite(int(80 * Z), int(16 * Z), (255, 190, 150), max(1, level - 1))
+                screen.blit(g, (int(x + 8 * Z) + ox, int(y + 78 * Z) + oy), special_flags=pygame.BLEND_RGB_ADD)
         # fascia bulbs
-        t = self.app.ui.time
-        for k in range(0, int(world_w(n)), 9):
-            x = v.x + k * Z - self.cam
-            if v.left <= x <= v.right:
-                pygame.draw.circle(screen, (255, 230, 170) if (k // 9 + int(t * 2)) % 3 else (255, 255, 230), (int(x), int(wy + (FASCIA + 5) * Z)), max(1, int(0.9 * Z)))
+        t = self.app.ui.time; phase = int(t * 2) % 3
+        strip = self._glow.get(('bulbs', n, phase))
+        if strip is None:   # one blit of a pre-drawn bulb row (per blink phase) instead of ~90 circle calls per frame
+            r = max(1, int(0.9 * Z)); W = int(world_w(n) * Z) + 2 * r + 4
+            strip = pygame.Surface((W, 2 * r + 3), pygame.SRCALPHA)
+            for k in range(0, int(world_w(n)), 9):
+                pygame.draw.circle(strip, (255, 230, 170) if (k // 9 + phase) % 3 else (255, 255, 230), (int(k * Z) + r + 1, r + 1), r)
+            strip = self._glow[('bulbs', n, phase)] = (fast_sprite(strip), r + 1)
+        strip, pad = strip; cam = int(self.cam)
+        area = pygame.Rect(cam, 0, v.w + 2 * pad, strip.get_height())
+        screen.blit(strip, (v.x - pad, int(wy + (FASCIA + 5) * Z) - pad), area)
         for slot, key in enumerate(C['decor']):
             if key in ('lamp', 'neon_heart', 'fountain'):
                 x = v.x + self.decor_x(slot, n) * Z - self.cam
-                g = self.glow_sprite(int(40 * Z), int(40 * Z), (255, 120, 200) if key == 'neon_heart' else (255, 220, 160), level)
-                screen.blit(g, (x - 20 * Z, wy + (WORLD_H - 40) * Z), special_flags=pygame.BLEND_RGB_ADD)
+                g, ox, oy = self.glow_sprite(int(40 * Z), int(40 * Z), (255, 120, 200) if key == 'neon_heart' else (255, 220, 160), level)
+                screen.blit(g, (int(x - 20 * Z) + ox, int(wy + (WORLD_H - 40) * Z) + oy), special_flags=pygame.BLEND_RGB_ADD)
 
     def draw_badges(self, screen, wy):
         S = self.app.S; Z = self.Z; v = self.view; n = self.n_lots(); C = S['cities'][S['active_city']]

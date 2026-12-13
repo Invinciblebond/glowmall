@@ -60,6 +60,7 @@ class Assets:
         self.themes = self.manifest['themes']
         self._tint = {}
         self._comp = OrderedDict()
+        self._spr = OrderedDict(); self._crop = OrderedDict(); self._fade = OrderedDict()
 
     # -------- raw sprites
     def store(self, key):
@@ -157,6 +158,65 @@ class Assets:
             self._comp.move_to_end(k)
         return s
 
+    def char_base(self, O, frame, scale, flip=False, okey=None):
+        """Untinted world frame cropped to its visible pixels: (plain_surface, ox, oy, frame_w, frame_h). Plain (not RLE)
+        so it can be copied for tinting and alpha-faded."""
+        okey = okey or outfit_key(O)
+        k = (okey, frame, round(scale, 3), flip)
+        e = self._crop.get(k)
+        if e is None:
+            base = self.compose(O, frame)
+            w, h = base.get_size()
+            full = pygame.transform.smoothscale(base, (max(1, round(w * scale)), max(1, round(h * scale))))
+            if flip: full = pygame.transform.flip(full, True, False)
+            r = full.get_bounding_rect()
+            e = (full.subsurface(r).copy(), r.x, r.y, full.get_width(), full.get_height())
+            self._crop[k] = e
+            if len(self._crop) > 700:
+                for _ in range(150): self._crop.popitem(last=False)
+        else:
+            self._crop.move_to_end(k)
+        return e
+
+    def char_sprite(self, O, frame, scale, flip=False, okey=None, tint=None):
+        """World-drawing variant of char_frame: (sprite, ox, oy, frame_w, frame_h). The sprite is cropped to its visible
+        pixels and RLE-encoded (fully transparent pixels skipped, opaque runs copied), which makes the ~40 shopper blits per
+        frame several times cheaper in WebAssembly. Same pixels as blitting char_frame() at (x, y) when drawn at
+        (x + ox, y + oy)."""
+        okey = okey or outfit_key(O)
+        if tint == (255, 255, 255): tint = None
+        k = (okey, frame, round(scale, 3), flip, tint)
+        e = self._spr.get(k)
+        if e is None:
+            plain, ox, oy, fw, fh = self.char_base(O, frame, scale, flip, okey)
+            spr = plain.copy()
+            if tint: spr.fill(tint, special_flags=pygame.BLEND_RGB_MULT)
+            e = (fast_sprite(spr), ox, oy, fw, fh)
+            self._spr[k] = e
+            if len(self._spr) > 1400:
+                for _ in range(300): self._spr.popitem(last=False)
+        else:
+            self._spr.move_to_end(k)
+        return e
+
+    def char_fade(self, O, frame, scale, flip=False, okey=None, tint=None):
+        """Plain (alpha-moddable) cropped frame for shoppers fading in/out; the caller sets and resets its alpha."""
+        okey = okey or outfit_key(O)
+        if tint == (255, 255, 255): tint = None
+        e = self.char_base(O, frame, scale, flip, okey)
+        if not tint: return e
+        k = (okey, frame, round(scale, 3), flip, tint)
+        s = self._fade.get(k)
+        if s is None:
+            s = e[0].copy(); s.fill(tint, special_flags=pygame.BLEND_RGB_MULT)
+            self._fade[k] = s
+            if len(self._fade) > 96: self._fade.popitem(last=False)
+        return (s,) + e[1:]
+
+    def has_char_sprite(self, okey, frame, scale, flip, tint):
+        if tint == (255, 255, 255): tint = None
+        return (okey, frame, round(scale, 3), flip, tint) in self._spr
+
     def pet_frame(self, pet, frame, scale, flip=False):
         k = ('pet', pet, frame, round(scale, 3), flip)
         s = self._scaled.get(k)
@@ -168,7 +228,17 @@ class Assets:
 
     def clear_scaled(self):
         self._scaled = {k: v for k, v in self._scaled.items() if k[0] == 'icon'}
-        self._comp.clear()
+        self._comp.clear(); self._spr.clear(); self._crop.clear(); self._fade.clear()
+
+
+RLE = True
+
+
+def fast_sprite(surf):
+    """Per-pixel-alpha surface prepared for repeated blitting: RLE-accelerated by SDL. Never lock/copy/read the result
+    (that would decode it again); keep the original if pixels are needed."""
+    if RLE: surf.set_alpha(255, pygame.RLEACCEL)
+    return surf
 
 
 def outfit_key(O):

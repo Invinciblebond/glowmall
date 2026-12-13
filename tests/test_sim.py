@@ -96,3 +96,75 @@ def test_economy_grows_over_a_month():
     from tests.bot import play
     S, log = play(30, verbose=False)
     assert G.net_worth(S) > 60000 and len(log) >= 29
+
+
+# ---------------------------------------------------------------- regression tests (QA pass)
+def test_unclaimed_goals_are_paid_out_not_lost_at_midnight():
+    S, sim = fresh(); G.build_store(S, 'rosewood', 0, 'boba')
+    S['goals'][0].update(kind='revenue', n=1, done=False, claimed=False)
+    sim.advance(G.CLOSE_H * 60 - S['minute'] + 1)          # closing: goal checked
+    assert S['goals'][0]['done'] and not S['goals'][0]['claimed']
+    sp, rw = S['sparkles'], S['goals'][0]['reward']['sparkles']
+    sim.advance(3 * 60)                                      # past midnight: new goals rolled
+    assert S['sparkles'] >= sp + rw
+
+
+def test_instant_borrow_and_repay_does_not_farm_credit():
+    S, _ = fresh(); c0 = S['credit']
+    for _ in range(10):
+        G.take_loan(S, G.loan_offers(S)[0]); G.repay_loan(S, S['loans'][-1]['id'])
+    assert S['credit'] == c0
+
+
+def test_weekly_income_tax_is_in_the_profit_and_loss():
+    S, sim = fresh(); G.build_store(S, 'rosewood', 0, 'boba'); G.build_store(S, 'rosewood', 1, 'nails')
+    sim.advance(6 * 1440 + 23 * 60 - S['minute'])
+    income_tax = max(0.0, S['week_profit']) * 0.10
+    assert income_tax > 0
+    sim.advance(120)                                         # day 7 starts: taxes paid
+    assert abs(S['today']['other'] - income_tax) < 1e-6
+
+
+def test_migrate_fills_nested_keys_of_old_saves():
+    S, sim = fresh(); G.build_store(S, 'rosewood', 0, 'boba'); sim.advance(600)
+    old = json.loads(json.dumps(S)); old['version'] = 1
+    del old['settings']['quality']; del old['today']['sellouts']; del old['stats']['restocks']
+    st = old['cities']['rosewood']['lots'][0]['store']; del st['discount_until']; del st['prods'][0]['auto']
+    old['cities']['rosewood']['decor'] = old['cities']['rosewood']['decor'][:2]
+    M = G.migrate(old); sim2 = G.Sim(M)
+    assert M['settings']['quality'] == 'auto' and 'sellouts' in M['today'] and M['stats']['restocks'] == 0
+    st = M['cities']['rosewood']['lots'][0]['store']
+    assert st['discount_until'] == -1 and st['prods'][0]['auto'] is True
+    assert len(M['cities']['rosewood']['decor']) == G.city_def('rosewood')['lots'] + 2
+    sim2.advance(1440)                                       # runs a full day on the migrated save
+    G.restock(M, 'rosewood', 0, 0)
+
+
+def test_removed_or_replaced_decor_stops_counting_as_an_asset():
+    S, _ = fresh(); inv0 = S['cities']['rosewood']['invest']
+    assert G.place_decor(S, 'rosewood', 1, 'fountain')[0]
+    assert G.place_decor(S, 'rosewood', 1, 'plant')[0]
+    assert abs(S['cities']['rosewood']['invest'] - inv0 - D.DECOR['plant'][1] * 0.5) < 1e-6
+    assert G.remove_decor(S, 'rosewood', 1)[0]
+    assert abs(S['cities']['rosewood']['invest'] - inv0) < 1e-6 and S['cities']['rosewood']['decor'][1] is None
+
+
+def test_loading_a_save_rebinds_audio_settings():
+    from types import SimpleNamespace as NS
+    from game import panels
+    S, sim = fresh()
+    app = NS(S=S, sim=sim, world=NS(bg=1, agents=[1]), audio=NS(settings=S['settings']), sel_lot=3, decor_slot=2, focus_floor=1, panel='store')
+    new = G.new_game(seed=7); new['settings']['music'] = 0.0
+    panels.swap_state(app, new)
+    assert app.audio.settings is app.S['settings'] and app.audio.settings['music'] == 0.0
+    assert app.S is S and app.panel is None and app.sel_lot is None and not app.world.agents
+
+
+def test_spending_after_closing_shows_up_in_the_next_report():
+    S, sim = fresh(); G.build_store(S, 'rosewood', 0, 'boba')
+    sim.advance(G.CLOSE_H * 60 + 30 - S['minute'])          # 22:30, day already reported
+    cash = S['cash']; ok, _ = G.build_store(S, 'rosewood', 1, 'bakery'); cost = cash - S['cash']
+    assert ok
+    sim.advance(1440)                                         # next day's close
+    assert abs(S['history'][-1]['capex'] - cost) < 0.01
+    assert abs(sum(h['capex'] for h in S['history']) - cost - G.build_cost(S, 'rosewood', 'boba')) < 0.02

@@ -41,13 +41,14 @@ class UI:
         self.sliding = None; self.time = 0.0; self.keys = []
         self.fingers = {}; self.pinch = None
         self._layers = {}; self.input_active = True; self._masks = {}
+        self.frame = 0; self._queries = []; self._ev = set()   # hover/hold queries made while drawing; input kinds this frame
 
     def s(self, v): return int(round(v * self.scale))
     def fs(self, v): return max(8, int(round(v * self.scale)))
 
     # ------------------------------------------------------------ input
     def begin(self, events, dt):
-        self.time += dt
+        self.time += dt; self.frame += 1; self._queries.clear()
         self.prev_regions = self.regions; self.regions = []
         self.pressed = self.released = False; self.wheel = 0; self.keys = []; self.click_consumed = False
         self.drag_delta = (0, 0); self.pinch = None
@@ -89,6 +90,13 @@ class UI:
         self.hover_owner = self._owner_at(self.mouse)
         self.input_active = bool(events and any(e.type in (pygame.MOUSEBUTTONDOWN, pygame.MOUSEBUTTONUP, pygame.MOUSEMOTION, pygame.MOUSEWHEEL,
                                                                pygame.KEYDOWN, pygame.FINGERDOWN, pygame.FINGERUP, pygame.FINGERMOTION) for e in events)) or self.down
+        ev = set()
+        for e in events:
+            t = e.type
+            if t in (pygame.MOUSEMOTION, pygame.FINGERMOTION): ev.add('motion')
+            elif t == pygame.MOUSEWHEEL: ev.add('wheel')
+            elif t in (pygame.MOUSEBUTTONDOWN, pygame.MOUSEBUTTONUP, pygame.KEYDOWN, pygame.FINGERDOWN, pygame.FINGERUP): ev.add('press')
+        self._ev = ev
 
     def invalidate(self, key=None):
         if key is None: self._layers.clear()
@@ -105,20 +113,61 @@ class UI:
             self._masks[k] = m
         return m
 
+    def _input_touches(self, c, rect):
+        """Could this frame's input change what the cached layer looks like? (hover/press state of the widgets it drew,
+        drags or wheel inside it, clicks/keys anywhere). Plain mouse movement elsewhere no longer forces a full redraw."""
+        ev = self._ev
+        if 'press' in ev: return True
+        if 'wheel' in ev and rect.collidepoint(self.mouse): return True
+        if self.down and self.press_pos and rect.collidepoint(self.press_pos): return True
+        if not ev and not self.down: return False
+        for q in c['queries']:
+            if self._query(*q[:4]) != q[4]: return True
+        return False
+
+    def _query(self, kind, rect, layer, clips):
+        if kind == 'hover':
+            return (not self.touch) and self.hover_owner == layer and rect.collidepoint(self.mouse) and all(cl.collidepoint(self.mouse) for cl in clips)
+        return bool(self.down and not self.dragged and self.owner == layer and self.press_pos and rect.collidepoint(self.press_pos)
+                    and rect.collidepoint(self.mouse) and all(cl.collidepoint(self.press_pos) for cl in clips))
+
+    def _record(self, kind, rect, res):
+        self._queries.append((kind, pygame.Rect(rect), self.layer, tuple(self.clips), res))
+        return res
+
     def cached(self, key, rect, draw_fn, period=0.5, radius=0, corners=(0, 0, 0, 0)):
-        """Draw an expensive, mostly-static layer only when needed; replay pixels + hit regions otherwise."""
+        """Draw an expensive, mostly-static layer only when needed; replay pixels + hit regions otherwise.
+        Replays are opaque blits; only the rounded corner squares (if any) are alpha-blended."""
         rect = pygame.Rect(rect).clip(self.screen.get_rect())
         c = self._layers.get(key)
-        busy = any(abs(st['v']) > 0.2 for st in self.scrolls.values())
-        if c is None or c['rect'] != rect or self.time - c['t'] > period or self.input_active or busy:
-            start = len(self.regions)
+        busy = any(abs(st['v']) > 0.2 and st.get('f', -9) >= self.frame - 1 for st in self.scrolls.values())
+        if c is None or c['rect'] != rect or self.time - c['t'] > period or busy or self._input_touches(c, rect):
+            start = len(self.regions); q0 = len(self._queries)
             draw_fn()
             surf = self.screen.subsurface(rect).copy()
+            pieces = [(pygame.Rect(0, 0, rect.w, rect.h), None)]
             if radius:
-                surf = surf.convert_alpha(); surf.blit(self._mask(rect.size, radius, corners), (0, 0), special_flags=pygame.BLEND_RGBA_MULT)
-            self._layers[key] = dict(surf=surf, rect=rect, t=self.time, regions=self.regions[start:])
+                R = min(radius, rect.w // 2, rect.h // 2); tl, tr, bl, br = corners; w, h = rect.size
+                th = R if (tl or tr) else 0; bh = R if (bl or br) else 0
+                pieces = [(pygame.Rect(0, th, w, h - th - bh), None)]
+                if th: pieces.append((pygame.Rect(R if tl else 0, 0, w - (R if tl else 0) - (R if tr else 0), th), None))
+                if bh: pieces.append((pygame.Rect(R if bl else 0, h - bh, w - (R if bl else 0) - (R if br else 0), bh), None))
+                m = self._mask(rect.size, radius, corners)
+                for on, sq in ((tl, (0, 0)), (tr, (w - R, 0)), (bl, (0, h - R)), (br, (w - R, h - R))):
+                    if not on or R <= 0: continue
+                    sq = pygame.Rect(sq, (R, R))
+                    patch = surf.subsurface(sq).convert_alpha(); patch.blit(m, (0, 0), sq, special_flags=pygame.BLEND_RGBA_MULT)
+                    pieces.append((sq, patch))
+            self._layers[key] = dict(surf=surf, rect=rect, t=self.time, regions=self.regions[start:], pieces=pieces,
+                                     queries=self._queries[q0:])
+            del self._queries[q0:]
         else:
-            self.screen.blit(c['surf'], rect); self.regions.extend(c['regions'])
+            scr = self.screen; x, y = rect.topleft
+            for area, patch in c['pieces']:
+                if patch is None:
+                    if area.w > 0 and area.h > 0: scr.blit(c['surf'], (x + area.x, y + area.y), area)
+                else: scr.blit(patch, (x + area.x, y + area.y))
+            self.regions.extend(c['regions'])
 
     def _owner_at(self, pos):
         best = WORLD
@@ -140,11 +189,11 @@ class UI:
         return True
 
     def hovered(self, rect):
-        return (not self.touch) and self.hover_owner == self.layer and rect.collidepoint(self.mouse) and self._in_clip(self.mouse)
+        return self._record('hover', rect, (not self.touch) and self.hover_owner == self.layer and rect.collidepoint(self.mouse) and self._in_clip(self.mouse))
 
     def holding(self, rect):
-        return self.down and not self.dragged and self.owner == self.layer and self.press_pos and rect.collidepoint(self.press_pos) \
-            and rect.collidepoint(self.mouse) and self._in_clip(self.press_pos)
+        return self._record('hold', rect, bool(self.down and not self.dragged and self.owner == self.layer and self.press_pos and rect.collidepoint(self.press_pos)
+                                                and rect.collidepoint(self.mouse) and self._in_clip(self.press_pos)))
 
     def world_click(self):
         if self.released and not self.dragged and self.owner == WORLD and not self.click_consumed: return self.release_pos
@@ -154,7 +203,10 @@ class UI:
     def rect(self, r, color, radius=0, width=0):
         pygame.draw.rect(self.screen, color, r, width, border_radius=self.s(radius) if radius else 0)
 
-    def shadow(self, r, radius=16, spread=10, alpha=46):
+    def shadow(self, r, radius=16, spread=10, alpha=46, covered=None):
+        """Soft drop shadow. covered=R (px): the caller paints an opaque rect with corner radius R over r right after,
+        so only the visible ring (+ the corner squares) is alpha-blended: same pixels, a fraction of the work for big
+        panels/cards (full-size alpha blits are very slow in WebAssembly)."""
         r = pygame.Rect(r); sp = self.s(spread)
         k = (r.w, r.h, radius, sp, alpha)
         s = self._shadow.get(k)
@@ -165,11 +217,23 @@ class UI:
             s = pygame.transform.smoothscale(pygame.transform.smoothscale(s, (max(2, s.get_width() // 3), max(2, s.get_height() // 3))), s.get_size())
             if len(self._shadow) > 200: self._shadow.clear()
             self._shadow[k] = s
-        self.screen.blit(s, (r.x - sp, r.y - sp + self.s(3)))
+        ox, oy = r.x - sp, r.y - sp + self.s(3)
+        if covered is None:
+            self.screen.blit(s, (ox, oy)); return
+        W, H = s.get_size(); ix, iy = r.x - ox, r.y - oy; R = max(0, min(int(covered) + 1, r.w // 2, r.h // 2))
+        inner = pygame.Rect(ix, iy, r.w, r.h)
+        parts = [pygame.Rect(0, 0, W, iy), pygame.Rect(0, inner.bottom, W, H - inner.bottom),
+                 pygame.Rect(0, iy, ix, r.h), pygame.Rect(inner.right, iy, W - inner.right, r.h)]
+        if R:
+            parts += [pygame.Rect(ix, iy, R, R), pygame.Rect(inner.right - R, iy, R, R),
+                      pygame.Rect(ix, inner.bottom - R, R, R), pygame.Rect(inner.right - R, inner.bottom - R, R, R)]
+        for a in parts:
+            a = a.clip(s.get_rect())
+            if a.w > 0 and a.h > 0: self.screen.blit(s, (ox + a.x, oy + a.y), a)
 
     def card(self, r, color=None, radius=18, shadow=True, border=None):
         r = pygame.Rect(r)
-        if shadow: self.shadow(r, radius)
+        if shadow: self.shadow(r, radius, covered=self.s(radius))
         self.rect(r, color or C['panel'], radius)
         if border: self.rect(r, border, radius, max(1, self.s(1.5)))
         return r
@@ -320,7 +384,7 @@ class UI:
 
     # ------------------------------------------------------------ scrolling
     def scroll_begin(self, sid, r):
-        r = pygame.Rect(r); st = self.scrolls.setdefault(sid, dict(y=0.0, v=0.0, h=0))
+        r = pygame.Rect(r); st = self.scrolls.setdefault(sid, dict(y=0.0, v=0.0, h=0)); st['f'] = self.frame
         self.region(r)
         inside_press = self.press_pos and r.collidepoint(self.press_pos) and self.owner == self.layer
         if self.down and inside_press and self.dragged and self.sliding is None:

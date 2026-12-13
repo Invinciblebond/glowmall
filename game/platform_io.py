@@ -109,6 +109,21 @@ def device_info():
                 orient='portrait' if h > w else 'landscape', ios=('iphone' in low or ipad))
 
 
+def fit_canvas(size):
+    """Fit the canvas' CSS box to the window for a new render size, at once. pygbag's own resize handler runs 100 ms
+    after the browser's resize event, before the game has settled on and set its new size, so it sizes the box
+    with the old aspect ratio. Same rule as pygbag's window_canvas_adjust: full width, else full height."""
+    if not WEB: return
+    try:
+        cv = window.canvas; ar = size[0] / max(1, size[1])
+        mw, mh = int(window.innerWidth), int(window.innerHeight)
+        w = mw; h = int(w / ar)
+        if h > mh: h = mh; w = int(h * ar)
+        cv.style.width = f"{w}px"; cv.style.height = f"{h}px"
+    except Exception as e:
+        log('fit_canvas failed', e)
+
+
 def visibility_hidden():
     if not WEB: return False
     try: return str(window.document.visibilityState) == 'hidden'

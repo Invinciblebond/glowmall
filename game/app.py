@@ -48,7 +48,8 @@ class App:
             away = time.time() - self.S.get('last_real', time.time())
             gain = G.offline_progress(self.S, away)
             if gain: self.modal = dict(kind='offline', gain=gain, hours=min(8, away / 3600))
-        if raw_err: self.toast('Your save could not be read, started fresh. Backup kept.', 'cloud')
+        if raw_err == 'backup': self.toast('Your latest save could not be read, restored the backup.', 'cloud')
+        elif raw_err: self.toast('Your save could not be read, started fresh. Backup kept.', 'cloud')
         if not IO.storage_ok(): self.toast('Private browsing: progress may not save!', 'lock')
 
     # ------------------------------------------------------------ device + layout
@@ -68,7 +69,7 @@ class App:
         r = min((w * dpr) / max(1, lw), (budget / max(1, lw * lh)) ** 0.5)
         r = max(1.0, r) * getattr(self, 'res_scale', 1.0)
         self.r = r; self.k = k * r
-        return int(lw * r), int(lh * r)
+        return int(round(lw * r)), int(round(lh * r))
 
     def layout(self):
         W, H = self.screen.get_size(); d = self.dev
@@ -101,37 +102,77 @@ class App:
         right = self.panel_rect.left if (self.panel and not self.sheet_mode) else W
         self.world.set_view(pygame.Rect(left, top, right - left, bottom - top), self.panel_rect if self.panel else None, self.portrait)
 
+    RESIZE_SETTLE = 0.45   # s a new window size must stay unchanged before the canvas is rebuilt
+    RESIZE_SLACK = 2       # CSS px of size noise that is ignored (scrollbars, zoom rounding, window chrome)
+
     def check_resize(self):
-        d = IO.device_info()
-        if (d['css_w'], d['css_h']) != (self.dev['css_w'], self.dev['css_h']):
-            self.dev = d; self.apply_size()
+        """Poll the browser window. set_mode() resizes (and clears) the canvas, so only react to a real, settled
+        change: ignore a few px of noise and DPR rounding, and wait until the size has stopped changing."""
+        d = IO.device_info(); o = self.dev
+        dw, dh = abs(d['css_w'] - o['css_w']), abs(d['css_h'] - o['css_h'])
+        ddpr = abs(float(d.get('dpr') or 1) - float(o.get('dpr') or 1))
+        if dw <= self.RESIZE_SLACK and dh <= self.RESIZE_SLACK and ddpr < 0.05:
+            self._size_pending = None; return
+        key = (d['css_w'], d['css_h'], round(float(d.get('dpr') or 1), 2))
+        if getattr(self, '_size_pending', None) != key:   # still moving: (re)start the settle timer
+            self._size_pending = key; self._size_age = 0.0; return
+        self._size_age += self._size_poll
+        if self._size_age < self.RESIZE_SETTLE: return
+        self._size_pending = None
+        self.dev = d; self.apply_size()
 
     def apply_size(self):
-        self.screen = pygame.display.set_mode(self.logical_size(self.dev))
+        old_k = getattr(self, 'k', None)
+        size = self.logical_size(self.dev)
+        if size == self.screen.get_size() and old_k is not None and abs(self.k - old_k) < 1e-9:
+            self.layout(); return   # same pixels and scale: no need to touch the canvas
+        if size != self.screen.get_size():
+            last = self.screen.copy()
+            self.screen = pygame.display.set_mode(size)
+            # set_mode() leaves a cleared, black canvas behind. Put the last frame (scaled) back and present it
+            # right away, in the same browser task, so a black canvas is never composited on screen.
+            try: pygame.transform.smoothscale(last, size, self.screen)
+            except Exception: self.screen.blit(pygame.transform.scale(last, size), (0, 0))
+            pygame.display.flip()
+            IO.fit_canvas(size)
+            IO.log('canvas', size, 'for', self.dev['css_w'], self.dev['css_h'], self.dev.get('dpr'), 'res', self.res_scale)
         self.ui.screen = self.screen; self.ui._shadow.clear(); self.ui.invalidate(); self.ui._masks.clear()
         self.world.bg = None; self._dim = None
         self.layout()
 
     # ------------------------------------------------------------ save / load
     def load(self):
-        raw = IO.storage_get(IO.SAVE_KEY); err = False
+        err = False
         for key in (IO.SAVE_KEY, IO.BACKUP_KEY):
             raw = IO.storage_get(key)
             if not raw: continue
             try:
-                S = G.migrate(json.loads(raw)); return S, True, err
+                S = G.migrate(json.loads(raw)); return S, True, ('backup' if err else False)
             except Exception as e:
                 IO.log('save corrupt', key, e); err = True
+                IO.storage_set(key + '_corrupt', raw)   # autosave is about to overwrite this slot: keep the bytes
         return G.new_game(), False, err
 
     def save(self, force=False):
         if not self.S['settings'].get('autosave', True) and not force: return
         self.S['last_real'] = time.time()
         data = json.dumps(self.S, separators=(',', ':'))
+        self.saves += 1; backup = self.saves % 6 == 1
+        if not force:
+            # autosaves: serialise now, hand the string to localStorage on the next frame (each step is a few ms in
+            # WebAssembly; together they could drop a frame). Forced saves (quit, tab hidden, day end) write at once.
+            self._pending_save = (data, backup); return True
+        self._pending_save = None
         ok = IO.storage_set(IO.SAVE_KEY, data)
-        self.saves += 1
-        if self.saves % 6 == 1: IO.storage_set(IO.BACKUP_KEY, data)
+        if backup: IO.storage_set(IO.BACKUP_KEY, data)
         return ok
+
+    def flush_save(self):
+        p = getattr(self, '_pending_save', None)
+        if p:
+            self._pending_save = None
+            IO.storage_set(IO.SAVE_KEY, p[0])
+            if p[1]: IO.storage_set(IO.BACKUP_KEY, p[0])
 
     # ------------------------------------------------------------ helpers
     def toast(self, text, icon='sparkle', sound=None):
@@ -144,8 +185,13 @@ class App:
         if ok: self.save()
         return ok
 
+    def close_photo(self):
+        if self.photo and self.photo.get('img'): self.photo['img'].close()   # the <img> overlay lives in the page, not the canvas
+        self.photo = None; self.update_view()
+
     def open_panel(self, name):
         if name == 'photo':
+            if self.photo: self.close_photo()
             self.panel = None; self.photo = dict(frame=0, filter=0, shot=None, hide=False); self.update_view(); return
         if name == 'more': self.more_open = not self.more_open; return
         self.more_open = False
@@ -173,24 +219,49 @@ class App:
     # ------------------------------------------------------------ main loop
     async def run(self):
         clock = pygame.time.Clock()
-        last = time.time()
+        last = time.time(); last_step = 0.0
+        pace = IO.WEB
         while True:
+            if pace:
+                # Browser: frames are driven by requestAnimationFrame (one loop step per await). clock.tick() would
+                # busy-wait (no asyncify), burning CPU and phase-locking against vsync; instead skip steps that come
+                # sooner than ~1/80 s, which caps 120/144 Hz screens near 60-72 fps without blocking.
+                pn = time.perf_counter()
+                if pn - last_step < 0.0125:
+                    await asyncio.sleep(0); continue
+                last_step = pn
             now = time.time(); dt = min(0.1, now - last); last = now
             events = pygame.event.get()
             for e in events:
                 if e.type == pygame.QUIT:
                     self.save(True); pygame.quit(); return
                 if e.type in (pygame.VIDEORESIZE, getattr(pygame, 'WINDOWRESIZED', -1)): self.size_t = 1
-            pc = time.perf_counter; t0 = pc()
-            self.ui.begin(events, dt)
-            self.handle_keys()
-            self.update(dt); t1 = pc()
-            self.draw(dt); t2 = pc()
+            pc = time.perf_counter; t0 = pc(); t1 = t2 = t0
+            try:
+                self.ui.begin(events, dt)
+                self.handle_keys()
+                self.update(dt); t1 = pc()
+                self.draw(dt); t2 = pc()
+            except Exception as ex:   # crash guard: an error in one screen must never kill the web build
+                self.crash_guard(ex)
             pygame.display.flip(); t3 = pc()
             self.prof = [p * 0.95 + q * 0.05 for p, q in zip(getattr(self, 'prof', [0, 0, 0]), (t1 - t0, t2 - t1, t3 - t2))]
             self.perf(dt)
-            clock.tick(60)
+            if not pace: clock.tick(60)
             await asyncio.sleep(0)
+
+    def crash_guard(self, ex):
+        import traceback
+        n = getattr(self, '_errors', 0) + 1; self._errors = n
+        if n <= 5: IO.log('[glowmall] error (recovered): ' + ''.join(traceback.format_exception(type(ex), ex, ex.__traceback__))[-1500:])
+        # back out of whatever screen failed so the next frame can draw normally
+        try:
+            self.modal = None
+            if n % 3 == 0: self.panel = None
+            if hasattr(self, 'photo') and n % 3 == 0: self.photo = False
+            self.ui.invalidate(); self.update_view()
+        except Exception:
+            pass
 
     def perf(self, dt):
         self.frame_times.append(dt); del self.frame_times[:-90]
@@ -199,23 +270,34 @@ class App:
             self._perf_log = 0; pr = getattr(self, 'prof', [0, 0, 0]); wp = getattr(self.world, 'prof', {})
             IO.log(f"fps {self.fps:.1f} agents {len(self.world.agents)} low={self.low_q} size={self.screen.get_size()} upd {pr[0]*1000:.1f} draw {pr[1]*1000:.1f} flip {pr[2]*1000:.1f} | " + ' '.join(f"{k} {v*1000:.1f}" for k, v in wp.items()))
         avg = sum(self.frame_times) / len(self.frame_times); self.fps = 1 / max(1e-3, avg)
+        # decide on the median frame: one-off stalls (autosave, cache builds, a throttled/occluded window) are not a slow device
+        med = sorted(self.frame_times)[len(self.frame_times) // 2]
         q = self.S['settings']['quality']
-        low = q == 'low' or (q == 'auto' and len(self.frame_times) >= 90 and avg > 0.034)
-        if q == 'auto' and self.low_q and avg < 0.018: low = False
+        if q != 'auto': low = q == 'low'
+        elif len(self.frame_times) < 90: low = self.low_q   # not enough frames yet (e.g. just cleared): keep the current state
+        else: low = med > 0.034 or (self.low_q and med >= 0.018)   # hysteresis: back to full effects only when clearly fast
         if low != self.low_q:
             self.low_q = low
             self.world.max_agents = 22 if low else 40; self.world.anim_fx = not low
-            if low and self.res_scale > 0.7 and q == 'auto':   # slow device: render fewer pixels, browser scales up
-                self.res_scale = 0.75 if self.r > 1.2 else 0.85; self.apply_size(); self.frame_times.clear()
+        # slow device: render fewer pixels, browser scales up. This rebuilds the canvas, so it happens at most once
+        # per session and only after several seconds of sustained slowness (no switching back and forth).
+        self.slow_t = (getattr(self, 'slow_t', 0.0) + dt) if (self.low_q and q == 'auto') else 0.0
+        if self.slow_t > 3.0 and self.res_scale == 1.0 and not getattr(self, 'res_locked', False):
+            base_r = self.r / self.res_scale
+            self.res_scale = 0.75 if base_r > 1.2 else 0.85; self.res_locked = True
+            self.apply_size(); self.frame_times.clear(); self.slow_t = 0.0
 
     def handle_keys(self):
         for k in self.ui.keys:
+            if self.modal and self.modal['kind'] == 'text' and k != pygame.K_ESCAPE: continue   # typing in the name/code field, not hotkeys
             if k == pygame.K_SPACE: self.speed_i = 0 if self.speed_i else 1
             elif k in (pygame.K_1, pygame.K_2, pygame.K_3): self.speed_i = {pygame.K_1: 1, pygame.K_2: 2, pygame.K_3: 3}[k]
             elif k == pygame.K_ESCAPE:
-                if self.photo: self.photo = None
-                elif self.modal and self.modal['kind'] in ('confirm', 'text'): self.close_modal()
-                else: self.panel = None; self.update_view()
+                if self.photo: self.close_photo()
+                elif self.modal and self.modal['kind'] in ('confirm', 'text'):
+                    cb = self.modal.get('cancel'); self.close_modal()
+                    if cb: cb()   # e.g. back to the welcome card after 'Name my mall'
+                else: self.panel = None; self.more_open = False; self.update_view()
             elif k == pygame.K_LEFT: self.world.cam -= 120
             elif k == pygame.K_RIGHT: self.world.cam += 120
             elif k == pygame.K_f: self.open_panel('finance')
@@ -224,13 +306,15 @@ class App:
 
     def update(self, dt):
         S = self.S
+        self.flush_save()
         self.size_t += dt
-        if self.size_t > 0.5: self.size_t = 0; self.check_resize()
+        if self.size_t > 0.25: self._size_poll = min(0.3, self.size_t); self.size_t = 0; self.check_resize()
         self.vis_t += dt
         if self.vis_t > 1.0:
             self.vis_t = 0
             hidden = IO.visibility_hidden()
             if hidden and not self.was_hidden: self.save(True)
+            if hidden or self.was_hidden: self.frame_times.clear(); self.slow_t = 0.0   # throttled frames say nothing about the device
             self.was_hidden = hidden
         blocking = self.modal is not None or self.workout is not None
         spd = 0 if blocking else self.speed()
@@ -239,7 +323,7 @@ class App:
             if not G.is_open(S):
                 mins *= 6 if not self.skip_night else 40
             self.sim.advance(mins)
-            if self.skip_night and G.OPEN_H - 0.5 <= G.hour(S) < G.OPEN_H: self.skip_night = False
+            if self.skip_night and (G.OPEN_H - 0.5 <= G.hour(S) < G.OPEN_H or G.is_open(S)): self.skip_night = False   # big steps can jump the window
         for ev in self.sim.events:
             if ev[0] == 'toast': self.toast(ev[1], ev[2], ev[3] if len(ev) > 3 else None)
             elif ev[0] == 'dayend':
@@ -314,7 +398,13 @@ class App:
     # ------------------------------------------------------------ drawing
     def draw(self, dt):
         ui = self.ui; scr = self.screen
-        scr.fill((252, 228, 238))
+        if self.photo or self.workout or self.world.bg is None:
+            scr.fill((252, 228, 238))
+        elif self.panel and not self.sheet_mode:
+            # Every other pixel is repainted each frame (world view, opaque HUD/nav/panel layers), so instead of a
+            # full-screen fill only the panel's rounded-corner squares (which show the background) are cleared.
+            R = ui.s(26); pr = self.panel_rect
+            scr.fill((252, 228, 238), (pr.x, pr.y, R, R)); scr.fill((252, 228, 238), (pr.x, pr.bottom - R, R, R))
         ui.layer = WORLD
         self.world.draw(scr)
         if self.photo:
@@ -416,7 +506,9 @@ class App:
         ui = self.ui; s = ui.s; r = self.nav
         ui.region(r)
         pygame.draw.rect(self.screen, C['white'], r)
-        items = [n for n in NAV] if self.rail else [next((n for n in NAV if n[0] == k), ('more', 'More', 'sparkle')) for k in PHONE_NAV]
+        # a short side rail (phone in landscape) cannot fit all 10 icons + labels: use the phone tabs + 'More' there too
+        full = self.rail and (r.h - s(12)) / len(NAV) >= s(50)
+        items = [n for n in NAV] if full else [next((n for n in NAV if n[0] == k), ('more', 'More', 'sparkle')) for k in PHONE_NAV]
         if self.rail:
             pygame.draw.line(self.screen, C['line'], (r.right - 1, r.y), (r.right - 1, r.bottom), max(1, s(1.5)))
             ih = min(s(64), r.h // len(items))
@@ -452,6 +544,10 @@ class App:
         items = [n for n in NAV if n[0] not in PHONE_NAV]
         cols = 3; cw = s(104); rows = (len(items) + cols - 1) // cols
         r = pygame.Rect(0, 0, cw * cols + s(24), rows * s(96) + s(24)); r.midbottom = (self.nav.centerx, self.nav.top - s(10))
+        if self.rail:   # side rail: open beside the 'More' button instead of above the (top-of-screen) rail
+            mr = getattr(self, 'nav_rects', {}).get('more', self.nav)
+            r.midleft = (self.nav.right + s(10), mr.centery)
+            r.clamp_ip(pygame.Rect(0, self.hud_h + s(6), self.screen.get_width(), self.screen.get_height() - self.hud_h - s(12)))
         ui.card(r, radius=24); ui.region(r)
         for i, (key, label, icon) in enumerate(items):
             br = pygame.Rect(r.x + s(12) + (i % cols) * cw, r.y + s(12) + (i // cols) * s(96), cw - s(8), s(88))
