@@ -225,6 +225,12 @@ class DomField:
                          ('left', '-9999px'), ('top', '0px'), ('width', '10px'), ('height', '10px')):
                 setattr(st, k, v)
             doc.body.appendChild(el); self.el = el
+            # the game's keyboard handler (SDL) swallows keys at window level, so Backspace and typing never reached
+            # the field: stop key events at the field itself (Enter/Escape still reach the game for submit/cancel)
+            fid = f"gm-field-{id(self)}"; el.id = fid
+            window.eval("(function(){var el=document.getElementById('%s');if(!el)return;"
+                        "['keydown','keyup','keypress'].forEach(function(t){el.addEventListener(t,function(e){"
+                        "if(e.key!=='Enter'&&e.key!=='Escape')e.stopPropagation();});});})()" % fid)
         except Exception as e:
             log('DomField failed', e); self.el = None
 

@@ -591,18 +591,21 @@ NAMES = {'long': 'Long waves', 'bun': 'Top bun', 'ponytail': 'Ponytail', 'afro':
 
 def p_style(app, x, y, w):
     ui = app.ui; s = ui.s; S = app.S; O = S['outfit']
-    r = pygame.Rect(x, y, w, s(200)); ui.rect(r, C['pink2'], 22)
+    # phones: a shorter preview so the outfit options (shoes included) are visible without scrolling
+    compact = app.sheet_mode
+    ph = s(150) if compact else s(200)
+    r = pygame.Rect(x, y, w, ph); ui.rect(r, C['pink2'], 22)
     fr = ['idle0', 'walk0', 'walk1', 'walk2', 'walk3', 'idle0', 'wave', 'wave'][int(ui.time * 2.5) % 8] if int(ui.time / 3) % 2 else 'idle0'
-    img = app.assets.char_frame(O, fr, s(176) / 144 / AR)
+    img = app.assets.char_frame(O, fr, (ph - s(14)) * (176 / 200) / 144 / AR * (200 / 176) * 0.98)
     app.screen.blit(img, img.get_rect(midbottom=(r.centerx - (s(40) if S['pet'] else 0), r.bottom - s(6))))
     if S['pet']:
         pimg = app.assets.pet_frame(S['pet'], 'sit', s(60) / 60 / AR)
         app.screen.blit(pimg, pimg.get_rect(midbottom=(r.centerx + s(60), r.bottom - s(10))))
     ui.icon('sparkle', r.x + s(22), r.y + s(22), 20); ui.text(str(S['sparkles']), r.x + s(36), r.y + s(22), 14, C['pink_d'], 'bold', 'midleft')
-    y += s(212)
+    y += ph + s(12)
     tab = app.style_cat
     cols = 4 if w > s(330) else 3
-    nt = ui.tabs((x, y, w, s(38)), STYLE_TABS, tab, 10.5)
+    nt = ui.tabs((x, y, w, s(38)), STYLE_TABS, tab, 9.5 if w < s(470) else 10.5)
     if nt != tab: app.style_cat = nt; app.audio.sfx('click', 0.4)
     tab = nt; y += s(48)
     name = STYLE_TABS[tab]

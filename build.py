@@ -35,7 +35,7 @@ def main():
     import json
     r = json.load(open(os.path.join(ROOT, 'assets', 'art', 'atlas.json')))['misc']['icon/heart']
     pygame.image.save(pygame.transform.smoothscale(misc.subsurface(r), (32, 32)), os.path.join(STAGE, 'favicon.png'))
-    subprocess.run([sys.executable, '-m', 'pygbag', '--build', '--no_opt', '--title', 'Glow Mall', '--ume_block', '1', STAGE], check=True)
+    subprocess.run([sys.executable, '-m', 'pygbag', '--build', '--no_opt', '--title', 'Glow Mall', '--ume_block', '1', '--disable-sound-format-error', STAGE], check=True)
     shutil.rmtree(OUT, ignore_errors=True)
     shutil.copytree(os.path.join(STAGE, 'build', 'web'), OUT)
     sys.path.insert(0, os.path.join(ROOT, 'tools'))

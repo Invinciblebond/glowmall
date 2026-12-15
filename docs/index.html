@@ -395,7 +395,7 @@ function show_infobox() {
     // Download the game files ourselves (pygbag's fetch helper waits forever on any error, and some
     // browsers' shields interfere with .apk files): retries, real progress, and a visible error message.
     (function () {
-        var url = "glowmall-game.zip?v=e326732e09", size = 3336825;
+        var url = "glowmall-game.zip?v=b6879b8c5f", size = 3882405;
         window.GM_GAME_READY = false; window.GM_GAME_ERR = ''; window.GM_GAME_BYTES = null;
         function get(n) {
             return fetch(url, { cache: 'no-cache' }).then(function (r) {

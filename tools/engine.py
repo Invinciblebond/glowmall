@@ -2,7 +2,8 @@ import numpy as np, colorsys, math, random
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 import os
-U = int(os.environ.get("GLOW_UNIT", "5"))  # output pixels per design unit (5 = crisp on high-DPI screens)
+U = int(os.environ.get("GLOW_UNIT", "6"))  # output pixels per design unit; must divide the 12 px supersample (6 = crisp on high-DPI screens)
+assert 12 % U == 0, "GLOW_UNIT must divide 12 (3, 4, 6 or 12)"
 
 def hx(h):
     if isinstance(h, tuple): return h

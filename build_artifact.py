@@ -36,7 +36,7 @@ def main():
     from slim_assets import slim  # smaller music/fonts/PNGs in the build only: faster loading
     slim(os.path.join(STAGE, 'assets'))
     with open(os.path.join(STAGE, 'game', 'target.py'), 'w') as f: f.write("TARGET = 'artifact'\n")
-    subprocess.run([sys.executable, '-m', 'pygbag', '--build', '--no_opt', '--title', 'Glow Mall', '--ume_block', '1', STAGE],
+    subprocess.run([sys.executable, '-m', 'pygbag', '--build', '--no_opt', '--title', 'Glow Mall', '--ume_block', '1', '--disable-sound-format-error', STAGE],
                    check=True, stdout=subprocess.DEVNULL)
     web = os.path.join(STAGE, 'build', 'web')
     shutil.rmtree(OUT, ignore_errors=True); os.makedirs(OUT)

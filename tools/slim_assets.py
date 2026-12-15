@@ -14,17 +14,22 @@ def run(cmd):
 
 
 def slim_audio(folder):
+    """Web builds play sound with the browser's Web Audio engine, so ship MP3 (decodes in every browser, iPhone Safari
+    included): music 96 kbps stereo, ambience 64 kbps mono, effects 64 kbps. The OGG originals stay in assets/ for
+    native builds."""
     if not shutil.which('ffmpeg'):
         print('slim_assets: ffmpeg not found, audio left as is'); return
     for name in os.listdir(folder):
         if not name.endswith('.ogg'): continue
-        src = os.path.join(folder, name); tmp = src + '.tmp.ogg'
-        if name.startswith('music_'): args = ['-q:a', '0']
-        elif name.startswith('amb_'): args = ['-ac', '1', '-q:a', '-1']
-        else: continue   # short sound effects are already tiny
-        run(['ffmpeg', '-y', '-i', src, '-c:a', 'libvorbis', *args, '-map_metadata', '-1', tmp])
-        if os.path.getsize(tmp) < os.path.getsize(src): os.replace(tmp, src)
-        else: os.remove(tmp)
+        src = os.path.join(folder, name); dst = src[:-4] + '.mp3'
+        if name.startswith('music_'): args = ['-b:a', '96k']
+        elif name.startswith('amb_'): args = ['-ac', '1', '-b:a', '64k']
+        else: args = ['-b:a', '64k']
+        try:
+            run(['ffmpeg', '-y', '-i', src, '-c:a', 'libmp3lame', *args, '-ar', '44100', '-map_metadata', '-1', dst])
+            os.remove(src)
+        except Exception as e:
+            print('slim_assets: mp3 failed for', name, e)
 
 
 def slim_fonts(folder):

@@ -89,14 +89,22 @@ class App:
         self.hud = pygame.Rect(0, 0, W, self.hud_h)
         top = self.hud_h; left = self.nav.right if self.rail else 0; bottom = self.nav.top if not self.rail else H
         if self.sheet_mode:
-            ph = int((bottom - top) * (0.62 if d['kind'] == 'phone' else 0.52))
-            self.panel_rect = pygame.Rect(0, bottom - ph, W, ph)
+            self._sheet = (top, bottom, W, d['kind']); self.size_sheet()
         else:
             pw = min(s(440), int((W - left) * 0.5))
             self.panel_rect = pygame.Rect(W - pw, top, pw, H - top)
         self.update_view()
 
+    def size_sheet(self):
+        """Phone/tablet bottom sheet height; the Style Studio gets a taller sheet so every outfit option is visible."""
+        top, bottom, W, kind = self._sheet
+        frac = 0.62 if kind == 'phone' else 0.52
+        if self.panel == 'style': frac = 0.80 if kind == 'phone' else 0.66
+        ph = int((bottom - top) * frac)
+        self.panel_rect = pygame.Rect(0, bottom - ph, W, ph)
+
     def update_view(self):
+        if self.sheet_mode and getattr(self, '_sheet', None): self.size_sheet()
         W, H = self.screen.get_size()
         top = self.hud_h; left = self.nav.right if self.rail else 0; bottom = self.nav.top if not self.rail else H
         right = self.panel_rect.left if (self.panel and not self.sheet_mode) else W
@@ -495,6 +503,7 @@ class App:
     def zoom_button(self):
         ui = self.ui; s = ui.s; v = self.world.view
         c = (v.right - s(30), v.bottom - s(30)) if not (self.panel and self.sheet_mode) else (v.right - s(30), self.panel_rect.top - s(30))
+        if self.panel and self.sheet_mode and self.panel_rect.top - v.top < s(170): return False   # tall sheet: no room
         if ui.icon_button(c, 'plus' if not self.zoomed else 'minus', 42, 'secondary'):
             self.zoomed = not self.zoomed; self.update_view()
         c2 = (c[0] - s(50), c[1])
